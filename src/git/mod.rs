@@ -1,5 +1,6 @@
 //! Запуск git CLI: поиск репозитория, неинтерактивные вызовы, ошибки.
 
+pub mod changes;
 pub mod log;
 pub mod refs;
 

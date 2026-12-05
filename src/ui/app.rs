@@ -10,7 +10,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 
 use crate::dlog;
 use crate::git::Git;
-use crate::history::{Details, LogData};
+use crate::history::{CommitInfo, LogData};
 use crate::term::probe::GraphMode;
 use crate::term::session::{Gfx, Session};
 use crate::ui::log_screen;
@@ -28,6 +28,7 @@ pub enum Load {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Graph,
+    Tree,
 }
 
 pub struct App {
@@ -36,8 +37,9 @@ pub struct App {
     pub load: Load,
     loader: Option<Receiver<Result<LogData>>>,
     pub list: ListState,
-    pub details: Option<Details>,
-    details_worker: Worker<(Arc<LogData>, usize), Result<Details>>,
+    /// Детали и файлы выбранного коммита; пока грузятся новые, показываются прежние.
+    pub info: Option<CommitInfo>,
+    info_worker: Worker<(Arc<LogData>, usize), Result<CommitInfo>>,
     pub status: Status,
     pub focus: Focus,
     pub quit: bool,
@@ -46,8 +48,8 @@ pub struct App {
 impl App {
     pub fn new(git: Git, theme: Theme) -> App {
         let g = git.clone();
-        let details_worker = Worker::spawn("details", move |(data, row): (Arc<LogData>, usize)| {
-            Details::load(&g, &data, row)
+        let info_worker = Worker::spawn("details", move |(data, row): (Arc<LogData>, usize)| {
+            CommitInfo::load(&g, &data, row)
         });
         App {
             git,
@@ -55,8 +57,8 @@ impl App {
             load: Load::Loading,
             loader: None,
             list: ListState::default(),
-            details: None,
-            details_worker,
+            info: None,
+            info_worker,
             status: Status::default(),
             focus: Focus::Graph,
             quit: false,
@@ -114,8 +116,8 @@ impl App {
                 // Выбранную строку — ближе к середине окна при старте.
                 self.list.offset = row.saturating_sub(self.list.height / 3);
                 self.list.scroll_into_view(len);
-                self.details = None;
-                self.request_details();
+                self.info = None;
+                self.request_info();
             }
             Err(e) => {
                 if self.data().is_some() {
@@ -127,16 +129,16 @@ impl App {
         }
     }
 
-    fn request_details(&mut self) {
+    fn request_info(&mut self) {
         if let Some(data) = self.data().cloned()
             && self.list.selected < data.log.len()
         {
-            self.details_worker.request((data, self.list.selected));
+            self.info_worker.request((data, self.list.selected));
         }
     }
 
     pub fn busy(&self) -> bool {
-        self.loader.is_some() || self.details_worker.busy()
+        self.loader.is_some() || self.info_worker.busy()
     }
 
     /// Применяет готовые результаты воркеров. `true`, если что-то изменилось.
@@ -156,16 +158,16 @@ impl App {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        if let Some(r) = self.details_worker.try_recv() {
-            self.apply_details(r);
+        if let Some(r) = self.info_worker.try_recv() {
+            self.apply_info(r);
             changed = true;
         }
         changed
     }
 
-    fn apply_details(&mut self, r: Result<Details>) {
+    fn apply_info(&mut self, r: Result<CommitInfo>) {
         match r {
-            Ok(d) => self.details = Some(d),
+            Ok(info) => self.info = Some(info),
             Err(e) => self.status.error(format!("{e:#}")),
         }
     }
@@ -177,9 +179,9 @@ impl App {
         {
             self.apply_loaded(r);
         }
-        while self.details_worker.busy() {
-            match self.details_worker.recv() {
-                Some(r) => self.apply_details(r),
+        while self.info_worker.busy() {
+            match self.info_worker.recv() {
+                Some(r) => self.apply_info(r),
                 None => break,
             }
         }
@@ -201,6 +203,30 @@ impl App {
         self.status.clear();
         match self.focus {
             Focus::Graph => self.graph_key(key),
+            Focus::Tree => self.tree_key(key),
+        }
+    }
+
+    fn tree_key(&mut self, key: KeyEvent) {
+        let Some(info) = self.info.as_mut() else {
+            self.focus = Focus::Graph;
+            return;
+        };
+        let tree = &mut info.tree;
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => self.focus = Focus::Graph,
+            KeyCode::Char('j') | KeyCode::Down => tree.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up => tree.move_by(-1),
+            KeyCode::Char('g') | KeyCode::Home => tree.first(),
+            KeyCode::Char('G') | KeyCode::End => tree.last(),
+            KeyCode::Char('l') | KeyCode::Right => tree.enter(),
+            KeyCode::Char('h') | KeyCode::Left => tree.leave(),
+            KeyCode::Char(' ') => {
+                if tree.current_file().is_none() {
+                    tree.toggle();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -234,10 +260,16 @@ impl App {
                 let h = self.list.height.max(1) as isize;
                 self.list.page_by(-h, len)
             }
+            KeyCode::Char(' ') if len > 0 => match &self.info {
+                Some(info) if info.row == self.list.selected && info.tree.is_empty() => {
+                    self.status.info("В коммите нет изменённых файлов")
+                }
+                _ => self.focus = Focus::Tree,
+            },
             _ => {}
         }
         if self.list.selected != before {
-            self.request_details();
+            self.request_info();
         }
     }
 

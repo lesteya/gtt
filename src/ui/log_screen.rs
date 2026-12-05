@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Paragraph, Widget, Wrap};
 use crate::term::session::Gfx;
 use crate::ui::app::{App, Focus, Load};
 use crate::ui::theme::Theme;
-use crate::ui::widgets::{commit_list, details, status_line};
+use crate::ui::widgets::{commit_list, details, file_tree, status_line};
 
 pub fn block<'a>(title: &'a str, focused: bool, theme: &Theme) -> Block<'a> {
     Block::bordered()
@@ -25,9 +25,16 @@ pub fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
     match app.focus {
         Focus::Graph => vec![
             ("j/k", "коммит"),
+            ("Пробел", "файлы"),
             ("g/G", "начало/конец"),
             ("^d/^u", "полстраницы"),
             ("q", "выход"),
+        ],
+        Focus::Tree => vec![
+            ("j/k", "файл"),
+            ("l/h", "раскрыть/свернуть"),
+            ("Пробел", "открыть"),
+            ("q", "к графу"),
         ],
     }
 }
@@ -76,13 +83,26 @@ pub fn render(app: &mut App, frame: &mut Frame, gfx: &mut Gfx) {
         }
     }
 
-    let fb = block("Файлы", false, &theme);
+    let tree_focus = app.focus == Focus::Tree;
+    let ftitle = match &app.info {
+        Some(i) => format!("Файлы · {}", i.tree.all_files().len()),
+        None => "Файлы".to_owned(),
+    };
+    let fb = block(&ftitle, tree_focus, &theme);
+    let inner = fb.inner(files);
     fb.render(files, buf);
+    if let Some(i) = app.info.as_mut() {
+        if i.tree.is_empty() {
+            centered(buf, inner, "Нет изменённых файлов");
+        } else {
+            file_tree::render(buf, inner, &mut i.tree, &theme, tree_focus, None);
+        }
+    }
 
     let ib = block("Коммит", false, &theme);
     let inner = ib.inner(info);
     ib.render(info, buf);
-    details::render(buf, inner, app.details.as_ref(), &theme);
+    details::render(buf, inner, app.info.as_ref().map(|i| &i.details), &theme);
 
     let busy = app.busy();
     status_line::render(buf, status, &app.status, &hints(app), busy, &theme);

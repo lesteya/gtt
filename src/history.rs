@@ -3,9 +3,11 @@
 use anyhow::Result;
 
 use crate::git::Git;
+use crate::git::changes::{self, FileChange};
 use crate::git::log::Log;
 use crate::git::refs::{RefKind, Refs};
 use crate::graph::{self, Layout};
+use crate::tree::Tree;
 
 pub struct LogData {
     pub refs: Refs,
@@ -89,5 +91,23 @@ impl Details {
             message: message.trim_end().to_owned(),
             branches: data.branches_containing(row),
         })
+    }
+}
+
+/// Всё, что показывается справа для выбранного коммита.
+#[derive(Debug, Clone)]
+pub struct CommitInfo {
+    pub row: usize,
+    pub details: Details,
+    pub tree: Tree<FileChange>,
+}
+
+impl CommitInfo {
+    pub fn load(git: &Git, data: &LogData, row: usize) -> Result<CommitInfo> {
+        let details = Details::load(git, data, row)?;
+        let commit = &data.log.commits[row];
+        let files = changes::commit_changes(git, &commit.id, !commit.parents.is_empty())?;
+        let tree = Tree::build(files.into_iter().map(|f| (f.path.clone(), f)));
+        Ok(CommitInfo { row, details, tree })
     }
 }

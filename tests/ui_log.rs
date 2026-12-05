@@ -64,3 +64,30 @@ fn log_screen_text_graph() {
     app.settle();
     assert_snapshot!("after_jj", draw(&mut app, &mut gfx));
 }
+
+#[test]
+fn space_opens_tree_and_q_returns() {
+    let r = Repo::new();
+    r.commit_files(
+        "files",
+        &[
+            ("src/ui/app.rs", "1"),
+            ("src/main.rs", "2"),
+            ("README.md", "3"),
+        ],
+    );
+    let mut app = App::new(r.gitea(), Theme::default());
+    let mut gfx = Gfx::Text(Palette::dark());
+    app.load_sync();
+    app.settle();
+    draw(&mut app, &mut gfx);
+    app.handle_key(key(' '));
+    assert_eq!(app.focus, gitea::ui::app::Focus::Tree);
+    app.handle_key(key('j'));
+    app.handle_key(key('j'));
+    assert_snapshot!("tree_focus", draw(&mut app, &mut gfx));
+    app.handle_key(key('h'));
+    assert_snapshot!("tree_collapsed", draw(&mut app, &mut gfx));
+    app.handle_key(key('q'));
+    assert_eq!(app.focus, gitea::ui::app::Focus::Graph);
+}
