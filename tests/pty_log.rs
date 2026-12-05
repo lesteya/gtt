@@ -178,3 +178,55 @@ fn enter_in_split_opens_editor_on_line_and_returns() {
     t.send("q");
     assert!(t.wait_exit().success());
 }
+
+/// Высота PNG из передачи `i=<id>` (заголовок IHDR).
+fn png_height(raw: &[u8], id: u32) -> Option<u32> {
+    use base64::Engine as _;
+    let key = format!(",i={id},");
+    let at = find(raw, key.as_bytes())?;
+    let start = at + raw[at..].iter().position(|&b| b == b';')? + 1;
+    let end = start + find(&raw[start..], b"\x1b\\")?;
+    let head = &raw[start..end.min(start + 64)];
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&head[..head.len() / 4 * 4])
+        .ok()?;
+    Some(u32::from_be_bytes(bytes[20..24].try_into().ok()?))
+}
+
+#[test]
+fn font_change_reprobes_cell_and_retransmits() {
+    let r = Repo::new();
+    r.commit("c1");
+    r.checkout_new("f");
+    r.commit("f1");
+    r.checkout("main");
+    r.merge("merge f", &["f"]);
+    let mut t = Term::spawn(&r, &["--graph", "kitty"], Options::default());
+    t.wait_for("merge f");
+    t.wait_for("q выход");
+    let before = placeholder_ids(&t);
+    assert_eq!(png_height(&t.raw(), before[0]), Some(16));
+    let mark = t.raw().len();
+    // Шрифт вдвое крупнее: пикселей столько же, клеток вдвое меньше.
+    *t.cell.lock().unwrap() = (16, 32);
+    t.resize(60, 15, 120 * 8, 30 * 16);
+    t.wait_until(
+        "перерисовка с новыми картинками",
+        |_| {
+            let ids = placeholder_ids(&t);
+            !ids.is_empty() && ids.iter().all(|id| !before.contains(id))
+        },
+    );
+    let raw = t.raw();
+    let after = placeholder_ids(&t);
+    for id in &before {
+        let del = format!("a=d,d=I,i={id}\x1b\\");
+        assert!(
+            find(&raw[mark..], del.as_bytes()).is_some(),
+            "старая картинка {id} не удалена"
+        );
+    }
+    assert_eq!(png_height(&raw[mark..], after[0]), Some(32));
+    t.send("q");
+    assert!(t.wait_exit().success());
+}

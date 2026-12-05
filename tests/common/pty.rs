@@ -30,6 +30,8 @@ impl Default for Options {
 }
 
 pub struct Term {
+    /// Ответ на `CSI 16 t`: размер клетки (ширина, высота).
+    pub cell: Arc<Mutex<(u32, u32)>>,
     parser: Arc<Mutex<vt100::Parser>>,
     raw: Arc<Mutex<Vec<u8>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -44,13 +46,13 @@ const QUERIES: &[(&[u8], &str)] = &[
     (b"\x1b[c", "da1"),
 ];
 
-fn reply(kind: &str, kitty: bool) -> &'static [u8] {
+fn reply(kind: &str, kitty: bool, cell: (u32, u32)) -> Vec<u8> {
     match kind {
-        "osc11" => b"\x1b]11;rgb:2828/2c2c/3434\x1b\\",
-        "kitty" if kitty => b"\x1b_Gi=31;OK\x1b\\",
-        "cell" => b"\x1b[6;16;8t",
-        "da1" => b"\x1b[?62;22c",
-        _ => b"",
+        "osc11" => b"\x1b]11;rgb:2828/2c2c/3434\x1b\\".to_vec(),
+        "kitty" if kitty => b"\x1b_Gi=31;OK\x1b\\".to_vec(),
+        "cell" => format!("\x1b[6;{};{}t", cell.1, cell.0).into_bytes(),
+        "da1" => b"\x1b[?62;22c".to_vec(),
+        _ => Vec::new(),
     }
 }
 
@@ -88,8 +90,10 @@ impl Term {
         let writer: Arc<Mutex<Box<dyn Write + Send>>> =
             Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
         let mut reader = pair.master.try_clone_reader().unwrap();
+        let cell = Arc::new(Mutex::new((8u32, 16u32)));
         {
             let (parser, raw, writer) = (parser.clone(), raw.clone(), writer.clone());
+            let cell = cell.clone();
             let kitty = opts.kitty;
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
@@ -121,19 +125,36 @@ impl Term {
                     drop(raw);
                     let mut w = writer.lock().unwrap();
                     for (_, kind) in found {
-                        let _ = w.write_all(reply(kind, kitty));
+                        let _ = w.write_all(&reply(kind, kitty, *cell.lock().unwrap()));
                     }
                     let _ = w.flush();
                 }
             });
         }
         Term {
+            cell,
             parser,
             raw,
             writer,
             child,
             _master: pair.master,
         }
+    }
+
+    /// Меняет размер окна (как при смене шрифта: пиксели те же, клеток меньше).
+    pub fn resize(&self, cols: u16, rows: u16, pixel_w: u16, pixel_h: u16) {
+        self._master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: pixel_w,
+                pixel_height: pixel_h,
+            })
+            .unwrap();
+        self.parser.lock().unwrap().set_size(
+            NonZeroU16::new(rows).unwrap(),
+            NonZeroU16::new(cols).unwrap(),
+        );
     }
 
     pub fn send(&self, keys: &str) {
