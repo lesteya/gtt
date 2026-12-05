@@ -33,14 +33,6 @@ impl Layout {
         if r == 0 { &[] } else { &self.rows[r - 1].down }
     }
 
-    /// Число дорожек, которые задевает отрисовка строки (с учётом диагоналей к соседям).
-    pub fn lanes(&self, r: usize) -> u32 {
-        let row = &self.rows[r];
-        let up = self.up(r).iter().map(|s| s.from.max(s.to) + 1);
-        let down = row.down.iter().map(|s| s.from.max(s.to) + 1);
-        up.chain(down).fold(row.width, u32::max)
-    }
-
     /// Ключ кэша картинки строки: всё, от чего зависит её вид.
     pub fn row_key(&self, r: usize) -> RowKey {
         let row = &self.rows[r];

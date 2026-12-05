@@ -41,6 +41,24 @@ enum DebugCmd {
         #[arg(long)]
         max: Option<usize>,
     },
+    /// PNG со строками графа, сложенными друг под другом
+    GraphPng {
+        /// Первая строка
+        #[arg(long, default_value_t = 0)]
+        start: usize,
+        /// Сколько строк
+        #[arg(long, default_value_t = 40)]
+        rows: usize,
+        /// Размер клетки в пикселях
+        #[arg(long, default_value = "16x34", value_parser = gitea::debug::parse_cell)]
+        cell: gitea::graph::raster::CellSize,
+        /// Увеличение без сглаживания
+        #[arg(long, default_value_t = 1)]
+        zoom: u32,
+        /// Файл PNG
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -65,6 +83,13 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Commit) => println!("commit: {}", git.root().display()),
         Some(Cmd::Debug { cmd }) => match cmd {
             DebugCmd::Layout { max } => print!("{}", gitea::debug::layout_text(&git, max)?),
+            DebugCmd::GraphPng {
+                start,
+                rows,
+                cell,
+                zoom,
+                output,
+            } => gitea::debug::graph_png(&git, start, rows, cell, zoom, &output)?,
         },
     }
     Ok(())
