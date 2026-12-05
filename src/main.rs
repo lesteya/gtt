@@ -59,6 +59,15 @@ enum DebugCmd {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Строки графа с Kitty-плейсхолдерами прямо в терминал
+    GraphDemo {
+        /// Сколько строк (по умолчанию — по высоте окна)
+        #[arg(long)]
+        rows: Option<usize>,
+        /// Не ждать Enter и не удалять картинки
+        #[arg(long)]
+        keep: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -90,6 +99,7 @@ fn run(cli: Cli) -> Result<()> {
                 zoom,
                 output,
             } => gitea::debug::graph_png(&git, start, rows, cell, zoom, &output)?,
+            DebugCmd::GraphDemo { rows, keep } => gitea::debug::graph_demo(&git, rows, keep)?,
         },
     }
     Ok(())

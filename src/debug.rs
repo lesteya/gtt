@@ -94,3 +94,86 @@ fn zoomed(pm: &tiny_skia::Pixmap, k: u32) -> tiny_skia::Pixmap {
     }
     out
 }
+
+/// Печатает строки графа с Kitty-плейсхолдерами прямо в терминал (без TUI).
+pub fn graph_demo(git: &Git, rows: Option<usize>, keep: bool) -> Result<()> {
+    use std::io::Write;
+    use std::time::Duration;
+
+    use crate::term::kitty::{self, ImageCache};
+    use crate::term::probe;
+
+    let mut tty = probe::open_tty()?;
+    ratatui::crossterm::terminal::enable_raw_mode()?;
+    let result = probe::run(&mut tty, probe::QUERY, Duration::from_millis(200));
+    ratatui::crossterm::terminal::disable_raw_mode()?;
+    let pr = result?;
+    let env = |k: &str| std::env::var(k).ok();
+    let winsize_cell = probe::cell_from_winsize(&tty);
+    let cell = pr.cell.or(winsize_cell).unwrap_or(CellSize { w: 8, h: 16 });
+    let bg = pr.bg.unwrap_or([0x28, 0x2c, 0x34]);
+    let mut out = std::io::stdout().lock();
+    writeln!(
+        out,
+        "TERM={} TERM_PROGRAM={} | kitty OK: {} | feature U=1: {} | DA1: {} | \
+         клетка CSI 16t: {:?}, TIOCGWINSZ: {:?} | фон: {:?} | kitty-режим (auto): {}",
+        env("TERM").unwrap_or_default(),
+        env("TERM_PROGRAM").unwrap_or_default(),
+        pr.kitty,
+        pr.placeholders,
+        pr.done,
+        pr.cell,
+        winsize_cell,
+        pr.bg,
+        probe::use_kitty(probe::GraphMode::Auto, &pr, env),
+    )?;
+
+    let refs = Refs::load(git)?;
+    let log = Log::load(git, &refs)?;
+    let layout = graph::build(&log, &refs);
+    let term_rows = probe::winsize(&tty).map_or(24, |w| w.1 as usize);
+    let n = rows
+        .unwrap_or(term_rows.saturating_sub(4).max(1))
+        .min(log.len());
+    let mut cache = ImageCache::new(
+        cell,
+        Palette::for_background(bg),
+        4096,
+        ImageCache::random_first_id(),
+    );
+    for r in 0..n {
+        let img = cache.get(&layout.row_key(r));
+        out.write_all(&cache.take_pending())?;
+        let ratatui::style::Color::Rgb(cr, cg, cb) = kitty::id_color(img.id) else {
+            unreachable!()
+        };
+        // Третья строка — с фоном выделения: картинка должна быть прозрачной.
+        let sel = r == 2;
+        if sel {
+            write!(out, "\x1b[48;2;62;68;81m")?;
+        }
+        write!(out, "\x1b[38;2;{cr};{cg};{cb}m")?;
+        for col in 0..img.cols {
+            out.write_all(kitty::placeholder(col).as_bytes())?;
+        }
+        let c = &log.commits[r];
+        write!(
+            out,
+            "\x1b[39m {}{}{}\x1b[0m\r\n",
+            c.subject,
+            decorations(&refs, &c.id),
+            if sel { "\x1b[K" } else { "" }
+        )?;
+    }
+    out.flush()?;
+    if !keep {
+        write!(out, "Enter — выход (картинки будут удалены)")?;
+        out.flush()?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        cache.clear();
+        out.write_all(&cache.take_pending())?;
+        out.flush()?;
+    }
+    Ok(())
+}
