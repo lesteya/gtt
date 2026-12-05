@@ -1,7 +1,5 @@
 //! Сплит-вью: старая версия слева, новая справа, строки выровнены, прокрутка синхронная.
 
-use std::ops::Range;
-
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -67,8 +65,7 @@ impl SplitState {
     }
 }
 
-/// Спаны подсветки строки: диапазоны байтов и стиль.
-pub type LineSpans = Vec<(Range<usize>, Style)>;
+pub use crate::highlight::LineSpans;
 
 /// Выводит строку с подсветкой, разворачивая табуляцию и заменяя управляющие символы.
 /// Возвращает x после текста.

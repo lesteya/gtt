@@ -1,8 +1,10 @@
 //! Состояние приложения и цикл событий: один поток UI, фоновые воркеры.
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
@@ -10,11 +12,13 @@ use anyhow::{Context, Result};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::diff::align::Text;
 use crate::diff::{self, DiffRequest, FileDiff};
 use crate::dlog;
 use crate::git::Git;
 use crate::git::blob::Source;
 use crate::git::changes::FileChange;
+use crate::highlight::{self, LineSpans};
 use crate::history::{CommitInfo, LogData};
 use crate::term::probe::GraphMode;
 use crate::term::session::{Gfx, Session};
@@ -66,6 +70,14 @@ impl SplitView {
     }
 }
 
+/// Задание на подсветку: стороны диффа, которых нет в кэше.
+pub struct HlJob {
+    pub gen_: u64,
+    pub items: Vec<(highlight::Key, Text)>,
+}
+
+type HlResult = Vec<(highlight::Key, Arc<Vec<LineSpans>>)>;
+
 pub struct App {
     pub git: Git,
     pub theme: Theme,
@@ -77,6 +89,9 @@ pub struct App {
     info_worker: Worker<(Arc<LogData>, usize), Result<CommitInfo>>,
     pub split: Option<SplitView>,
     diff_worker: Worker<DiffRequest, Result<FileDiff>>,
+    hl_worker: Worker<HlJob, HlResult>,
+    hl_gen: Arc<AtomicU64>,
+    pub hl_cache: lru::LruCache<highlight::Key, Arc<Vec<LineSpans>>>,
     pub status: Status,
     pub screen: Screen,
     pub focus: Focus,
@@ -96,6 +111,19 @@ impl App {
         });
         let g = git.clone();
         let diff_worker = Worker::spawn("diff", move |req: DiffRequest| diff::load(&g, req));
+        let hl_gen = Arc::new(AtomicU64::new(0));
+        let current = hl_gen.clone();
+        let light = theme.light;
+        let hl_worker = Worker::spawn("highlight", move |job: HlJob| {
+            let stop = || current.load(Ordering::Relaxed) != job.gen_;
+            job.items
+                .into_iter()
+                .filter_map(|(key, text)| {
+                    let spans = highlight::syntect::highlight(&text, &key.path, light, &stop)?;
+                    Some((key, Arc::new(spans)))
+                })
+                .collect()
+        });
         App {
             git,
             theme,
@@ -106,6 +134,9 @@ impl App {
             info_worker,
             split: None,
             diff_worker,
+            hl_worker,
+            hl_gen,
+            hl_cache: lru::LruCache::new(NonZeroUsize::new(16).unwrap()),
             status: Status::default(),
             screen: Screen::Log,
             focus: Focus::Graph,
@@ -186,7 +217,10 @@ impl App {
     }
 
     pub fn busy(&self) -> bool {
-        self.loader.is_some() || self.info_worker.busy() || self.diff_worker.busy()
+        self.loader.is_some()
+            || self.info_worker.busy()
+            || self.diff_worker.busy()
+            || self.hl_worker.busy()
     }
 
     /// Применяет готовые результаты воркеров. `true`, если что-то изменилось.
@@ -214,7 +248,53 @@ impl App {
             self.apply_diff(r);
             changed = true;
         }
+        if let Some(r) = self.hl_worker.try_recv() {
+            self.apply_highlight(r);
+            changed = true;
+        }
         changed
+    }
+
+    fn apply_highlight(&mut self, r: HlResult) {
+        for (k, v) in r {
+            self.hl_cache.put(k, v);
+        }
+    }
+
+    /// Ключи подсветки сторон диффа (`None` — сторона без текста).
+    pub fn hl_keys(d: &FileDiff) -> [Option<highlight::Key>; 2] {
+        let old_path = d.req.old_path.as_deref().unwrap_or(&d.req.path);
+        [(&d.old, old_path), (&d.new, d.req.path.as_str())].map(|(side, path)| {
+            (!side.text.is_empty())
+                .then(|| highlight::Key::for_side(&side.source, &side.text.text, path))
+        })
+    }
+
+    /// Подсветка сторон из кэша.
+    pub fn highlights(&self, d: &FileDiff) -> [Option<Arc<Vec<LineSpans>>>; 2] {
+        Self::hl_keys(d).map(|k| k.and_then(|k| self.hl_cache.peek(&k).cloned()))
+    }
+
+    fn request_highlight(&mut self) {
+        let Some(d) = self.split.as_ref().and_then(SplitView::current) else {
+            return;
+        };
+        let keys = Self::hl_keys(d);
+        let sides = [&d.old.text, &d.new.text];
+        let mut items = Vec::new();
+        for (k, text) in keys.into_iter().zip(sides) {
+            if let Some(k) = k
+                && !self.hl_cache.contains(&k)
+                && !items.iter().any(|(i, _): &(highlight::Key, Text)| *i == k)
+            {
+                items.push((k, text.clone()));
+            }
+        }
+        if items.is_empty() {
+            return;
+        }
+        let gen_ = self.hl_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        self.hl_worker.request(HlJob { gen_, items });
     }
 
     fn apply_info(&mut self, r: Result<CommitInfo>) {
@@ -238,6 +318,7 @@ impl App {
                     ..SplitState::default()
                 };
                 split.state.goto(first, len);
+                self.request_highlight();
             }
             Err(e) => self.status.error(format!("{e:#}")),
         }
@@ -259,6 +340,12 @@ impl App {
         while self.diff_worker.busy() {
             match self.diff_worker.recv() {
                 Some(r) => self.apply_diff(r),
+                None => break,
+            }
+        }
+        while self.hl_worker.busy() {
+            match self.hl_worker.recv() {
+                Some(r) => self.apply_highlight(r),
                 None => break,
             }
         }

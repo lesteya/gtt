@@ -40,6 +40,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     let sb = block(&title, focus == Focus::Split, &theme);
     let inner = sb.inner(right);
     sb.render(right, buf);
+    let hl = match app.split.as_ref().and_then(|s| s.diff.as_ref()) {
+        Some(d) => app.highlights(d),
+        None => [None, None],
+    };
     if let Some(split) = app.split.as_mut() {
         match split.diff.as_ref() {
             Some(d) => split_view::render(
@@ -50,8 +54,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
                 &theme,
                 focus == Focus::Split,
                 Highlights {
-                    old: None,
-                    new: None,
+                    old: hl[0].as_deref().map(Vec::as_slice),
+                    new: hl[1].as_deref().map(Vec::as_slice),
                 },
             ),
             None => centered(buf, inner, "Загрузка…"),

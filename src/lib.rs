@@ -2,6 +2,7 @@ pub mod debug;
 pub mod diff;
 pub mod git;
 pub mod graph;
+pub mod highlight;
 pub mod history;
 pub mod logging;
 pub mod term;

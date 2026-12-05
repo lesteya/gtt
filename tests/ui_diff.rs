@@ -71,3 +71,33 @@ fn split_view_of_modified_file() {
     app.handle_key(key('q'));
     assert_eq!((app.screen, app.focus), (Screen::Log, Focus::Graph));
 }
+
+#[test]
+fn split_view_is_highlighted_in_background() {
+    let r = Repo::new();
+    r.commit_files("one", &[("main.rs", "fn main() {\n    let a = 1;\n}\n")]);
+    r.commit_files("two", &[("main.rs", "fn main() {\n    let a = 2;\n}\n")]);
+    let mut app = App::new(r.gitea(), Theme::default());
+    app.load_sync();
+    app.settle();
+    draw(&mut app);
+    app.handle_key(key(' '));
+    app.handle_key(key(' '));
+    app.settle();
+    assert_eq!(app.hl_cache.len(), 2, "обе стороны подсвечены");
+    let mut term = Terminal::new(TestBackend::new(100, 18)).unwrap();
+    let mut gfx = Gfx::Text(Palette::dark());
+    term.draw(|f| app.render(f, &mut gfx)).unwrap();
+    let buf = term.backend().buffer();
+    // Ключевое слово `fn` в обеих панелях окрашено.
+    let mut colored = 0;
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width - 1 {
+            if buf[(x, y)].symbol() == "f" && buf[(x + 1, y)].symbol() == "n" {
+                assert!(matches!(buf[(x, y)].fg, ratatui::style::Color::Rgb(..)));
+                colored += 1;
+            }
+        }
+    }
+    assert_eq!(colored, 2);
+}
