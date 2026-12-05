@@ -25,6 +25,22 @@ struct Cli {
 enum Cmd {
     /// Дерево текущих изменений и создание коммита
     Commit,
+    /// Служебные команды для проверки
+    #[command(hide = true)]
+    Debug {
+        #[command(subcommand)]
+        cmd: DebugCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum DebugCmd {
+    /// Символьный граф раскладки
+    Layout {
+        /// Сколько строк вывести
+        #[arg(long)]
+        max: Option<usize>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -47,6 +63,9 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         None => println!("лог: {}", git.root().display()),
         Some(Cmd::Commit) => println!("commit: {}", git.root().display()),
+        Some(Cmd::Debug { cmd }) => match cmd {
+            DebugCmd::Layout { max } => print!("{}", gitea::debug::layout_text(&git, max)?),
+        },
     }
     Ok(())
 }

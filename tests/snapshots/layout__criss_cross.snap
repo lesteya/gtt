@@ -1,0 +1,12 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●─╮    merge b (HEAD -> main)
+│ ●    b2 (b)
+● │    c3
+●─┤    merge b1 into main
+├─┼─●  merge main into b
+● │ │  c2
+├─●─╯  b1
+●      c1

@@ -1,0 +1,10 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●─╮  merge docs (HEAD -> main)
+● │  c3
+│ ●  d2 (docs)
+│ ●  d1
+●    c2
+●    c1

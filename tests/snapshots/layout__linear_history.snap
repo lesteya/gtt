@@ -1,0 +1,8 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●  c4 (HEAD -> main)
+●  c3
+●  c2
+●  c1

@@ -1,0 +1,9 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●    f3 (HEAD -> feature)
+●─╮  f2
+● │  c2 (main)
+├─●  f1
+●    c1

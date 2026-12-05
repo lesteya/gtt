@@ -1,0 +1,12 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●─╮  merge old (HEAD -> main)
+● │  c6
+● │  c5
+● │  c4
+● │  c3
+● │  c2
+├─●  o1 (old)
+●    c1

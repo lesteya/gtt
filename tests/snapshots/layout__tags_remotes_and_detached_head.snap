@@ -1,0 +1,7 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●  c3 (main)
+●  c2 (HEAD, origin/main)
+●  c1 (tag: v1)

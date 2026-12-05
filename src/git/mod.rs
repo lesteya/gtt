@@ -1,6 +1,9 @@
 //! Запуск git CLI: поиск репозитория, неинтерактивные вызовы, ошибки.
 
-use std::ffi::OsStr;
+pub mod log;
+pub mod refs;
+
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -38,14 +41,17 @@ impl std::error::Error for GitError {}
 pub struct Git {
     root: PathBuf,
     git_dir: PathBuf,
+    /// Дополнительные переменные окружения для всех вызовов (изоляция в тестах).
+    env: Vec<(OsString, OsString)>,
 }
 
 /// Конфиг, который делает вывод git пригодным для разбора независимо от настроек пользователя.
 const STABLE_CONFIG: &[&str] = &["-c", "color.ui=never", "-c", "log.showSignature=false"];
 
-fn base_command(dir: &Path) -> Command {
+fn base_command(dir: &Path, env: &[(OsString, OsString)]) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(dir).arg("--no-pager").args(STABLE_CONFIG);
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
     cmd.env("LC_ALL", "C")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -56,7 +62,12 @@ fn base_command(dir: &Path) -> Command {
 impl Git {
     /// Находит репозиторий, содержащий `dir`.
     pub fn discover(dir: &Path) -> Result<Git> {
-        let out = base_command(dir)
+        Git::discover_with_env(dir, Vec::new())
+    }
+
+    /// Как [`Git::discover`], но все вызовы git получают дополнительное окружение.
+    pub fn discover_with_env(dir: &Path, env: Vec<(OsString, OsString)>) -> Result<Git> {
+        let out = base_command(dir, &env)
             .args(["rev-parse", "--show-toplevel", "--absolute-git-dir"])
             .output()
             .context("не удалось запустить git")?;
@@ -78,6 +89,7 @@ impl Git {
         Ok(Git {
             root: PathBuf::from(root),
             git_dir: PathBuf::from(git_dir),
+            env,
         })
     }
 
@@ -91,7 +103,7 @@ impl Git {
 
     /// Команда для неинтерактивного вызова: стабильная локаль, без пейджера и блокировок.
     pub fn command(&self) -> Command {
-        base_command(&self.root)
+        base_command(&self.root, &self.env)
     }
 
     /// Команда для интерактивного вызова (редактор, сообщения для пользователя):
@@ -99,7 +111,13 @@ impl Git {
     pub fn interactive_command(&self) -> Command {
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(&self.root);
+        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
         cmd
+    }
+
+    /// Окружение, переданное в [`Git::discover_with_env`]; нужно дочерним процессам.
+    pub fn env(&self) -> &[(OsString, OsString)] {
+        &self.env
     }
 
     /// Запускает git и возвращает полный результат без проверки кода возврата.

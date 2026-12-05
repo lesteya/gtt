@@ -1,0 +1,11 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●─╮  merge feature (HEAD -> main)
+● │  c3
+│ ●  f2 (feature)
+├─●  merge main into feature
+● │  c2
+├─●  f1
+●    c1

@@ -1,0 +1,10 @@
+---
+source: tests/layout.rs
+expression: graph(&r)
+---
+●─┬─┬─╮  octopus (HEAD -> main)
+● │ │ │  c2
+│ │ │ ●  z1 (z)
+│ │ ● │  y1 (y)
+├─● │ │  x1 (x)
+●───┴─╯  c1
