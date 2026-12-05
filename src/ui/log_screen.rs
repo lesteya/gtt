@@ -36,6 +36,14 @@ pub fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
             ("Пробел", "открыть"),
             ("q", "к графу"),
         ],
+        Focus::Split => vec![
+            ("j/k", "строка"),
+            ("]/[", "изменение"),
+            ("^d/^u", "полстраницы"),
+            ("g/G", "начало/конец"),
+            ("Enter", "nvim"),
+            ("q", "к дереву"),
+        ],
     }
 }
 
@@ -108,7 +116,7 @@ pub fn render(app: &mut App, frame: &mut Frame, gfx: &mut Gfx) {
     status_line::render(buf, status, &app.status, &hints(app), busy, &theme);
 }
 
-fn centered(buf: &mut ratatui::buffer::Buffer, area: Rect, text: &str) {
+pub fn centered(buf: &mut ratatui::buffer::Buffer, area: Rect, text: &str) {
     if area.height == 0 {
         return;
     }

@@ -143,16 +143,27 @@ impl Theme {
         Style::new().fg(rgb(self.accent(c)))
     }
 
-    pub fn added_bg(&self) -> Color {
-        rgb(mix(self.bg, GREEN, if self.light { 0.25 } else { 0.2 }))
-    }
-
-    pub fn deleted_bg(&self) -> Color {
-        rgb(mix(self.bg, RED, if self.light { 0.25 } else { 0.2 }))
-    }
-
-    pub fn modified_bg(&self) -> Color {
-        rgb(mix(self.bg, BLUE, if self.light { 0.22 } else { 0.18 }))
+    /// Фон строки сплита; на курсоре — насыщеннее.
+    pub fn diff_bg(&self, kind: crate::diff::align::Kind, cursor: bool) -> Color {
+        use crate::diff::align::Kind;
+        let (c, t) = match kind {
+            Kind::Equal => {
+                return if cursor {
+                    self.cursor_line()
+                } else {
+                    Color::Reset
+                };
+            }
+            Kind::Insert => (GREEN, 0.2),
+            Kind::Delete => (RED, 0.2),
+            Kind::Modify => (BLUE, 0.17),
+        };
+        let t = if self.light { t + 0.05 } else { t };
+        rgb(mix(
+            self.bg,
+            self.accent(c),
+            if cursor { t + 0.14 } else { t },
+        ))
     }
 
     pub fn hatch(&self) -> Style {

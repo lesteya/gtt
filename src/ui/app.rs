@@ -1,22 +1,29 @@
 //! Состояние приложения и цикл событий: один поток UI, фоновые воркеры.
 
+use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ratatui::Frame;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::diff::{self, DiffRequest, FileDiff};
 use crate::dlog;
 use crate::git::Git;
+use crate::git::blob::Source;
+use crate::git::changes::FileChange;
 use crate::history::{CommitInfo, LogData};
 use crate::term::probe::GraphMode;
 use crate::term::session::{Gfx, Session};
-use crate::ui::log_screen;
+use crate::tree::Tree;
 use crate::ui::theme::Theme;
 use crate::ui::widgets::commit_list::ListState;
+use crate::ui::widgets::split_view::SplitState;
 use crate::ui::widgets::status_line::Status;
+use crate::ui::{diff_screen, log_screen};
 use crate::worker::Worker;
 
 pub enum Load {
@@ -26,9 +33,37 @@ pub enum Load {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    /// Граф, дерево коммита и детали.
+    Log,
+    /// Узкое дерево слева и сплит-вью справа.
+    Diff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Graph,
     Tree,
+    Split,
+}
+
+/// Действие, для которого TUI приостанавливается.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum External {
+    Edit { path: PathBuf, line: u32 },
+}
+
+pub struct SplitView {
+    pub req: DiffRequest,
+    /// Последний загруженный дифф (пока грузится новый — прежний).
+    pub diff: Option<FileDiff>,
+    pub state: SplitState,
+}
+
+impl SplitView {
+    pub fn current(&self) -> Option<&FileDiff> {
+        self.diff.as_ref().filter(|d| d.req == self.req)
+    }
 }
 
 pub struct App {
@@ -40,9 +75,17 @@ pub struct App {
     /// Детали и файлы выбранного коммита; пока грузятся новые, показываются прежние.
     pub info: Option<CommitInfo>,
     info_worker: Worker<(Arc<LogData>, usize), Result<CommitInfo>>,
+    pub split: Option<SplitView>,
+    diff_worker: Worker<DiffRequest, Result<FileDiff>>,
     pub status: Status,
+    pub screen: Screen,
     pub focus: Focus,
+    pub external: Option<External>,
     pub quit: bool,
+}
+
+pub fn short(id: &str) -> &str {
+    &id[..id.len().min(8)]
 }
 
 impl App {
@@ -51,6 +94,8 @@ impl App {
         let info_worker = Worker::spawn("details", move |(data, row): (Arc<LogData>, usize)| {
             CommitInfo::load(&g, &data, row)
         });
+        let g = git.clone();
+        let diff_worker = Worker::spawn("diff", move |req: DiffRequest| diff::load(&g, req));
         App {
             git,
             theme,
@@ -59,8 +104,12 @@ impl App {
             list: ListState::default(),
             info: None,
             info_worker,
+            split: None,
+            diff_worker,
             status: Status::default(),
+            screen: Screen::Log,
             focus: Focus::Graph,
+            external: None,
             quit: false,
         }
     }
@@ -107,13 +156,12 @@ impl App {
                     .or_else(|| data.head_row())
                     .unwrap_or(0);
                 dlog!("лог: {} коммитов", data.log.len());
+                let len = data.log.len();
                 self.load = Load::Ready(data);
-                let len = self.data().map_or(0, |d| d.log.len());
                 if self.list.height == 0 {
                     self.list.height = 20;
                 }
                 self.list.select(row, len);
-                // Выбранную строку — ближе к середине окна при старте.
                 self.list.offset = row.saturating_sub(self.list.height / 3);
                 self.list.scroll_into_view(len);
                 self.info = None;
@@ -138,7 +186,7 @@ impl App {
     }
 
     pub fn busy(&self) -> bool {
-        self.loader.is_some() || self.info_worker.busy()
+        self.loader.is_some() || self.info_worker.busy() || self.diff_worker.busy()
     }
 
     /// Применяет готовые результаты воркеров. `true`, если что-то изменилось.
@@ -162,12 +210,35 @@ impl App {
             self.apply_info(r);
             changed = true;
         }
+        if let Some(r) = self.diff_worker.try_recv() {
+            self.apply_diff(r);
+            changed = true;
+        }
         changed
     }
 
     fn apply_info(&mut self, r: Result<CommitInfo>) {
         match r {
             Ok(info) => self.info = Some(info),
+            Err(e) => self.status.error(format!("{e:#}")),
+        }
+    }
+
+    fn apply_diff(&mut self, r: Result<FileDiff>) {
+        let Some(split) = self.split.as_mut() else {
+            return;
+        };
+        match r {
+            Ok(d) => {
+                let len = d.aligned.rows.len();
+                let first = d.aligned.hunks.first().copied().unwrap_or(0);
+                split.diff = Some(d);
+                split.state = SplitState {
+                    height: split.state.height,
+                    ..SplitState::default()
+                };
+                split.state.goto(first, len);
+            }
             Err(e) => self.status.error(format!("{e:#}")),
         }
     }
@@ -182,6 +253,12 @@ impl App {
         while self.info_worker.busy() {
             match self.info_worker.recv() {
                 Some(r) => self.apply_info(r),
+                None => break,
+            }
+        }
+        while self.diff_worker.busy() {
+            match self.diff_worker.recv() {
+                Some(r) => self.apply_diff(r),
                 None => break,
             }
         }
@@ -204,29 +281,7 @@ impl App {
         match self.focus {
             Focus::Graph => self.graph_key(key),
             Focus::Tree => self.tree_key(key),
-        }
-    }
-
-    fn tree_key(&mut self, key: KeyEvent) {
-        let Some(info) = self.info.as_mut() else {
-            self.focus = Focus::Graph;
-            return;
-        };
-        let tree = &mut info.tree;
-        match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.focus = Focus::Graph,
-            KeyCode::Char('j') | KeyCode::Down => tree.move_by(1),
-            KeyCode::Char('k') | KeyCode::Up => tree.move_by(-1),
-            KeyCode::Char('g') | KeyCode::Home => tree.first(),
-            KeyCode::Char('G') | KeyCode::End => tree.last(),
-            KeyCode::Char('l') | KeyCode::Right => tree.enter(),
-            KeyCode::Char('h') | KeyCode::Left => tree.leave(),
-            KeyCode::Char(' ') => {
-                if tree.current_file().is_none() {
-                    tree.toggle();
-                }
-            }
-            _ => {}
+            Focus::Split => self.split_key(key),
         }
     }
 
@@ -235,11 +290,7 @@ impl App {
         let len = self.data().map_or(0, |d| d.log.len());
         let before = self.list.selected;
         match key.code {
-            KeyCode::Char('q') | KeyCode::Esc if !ctrl => {
-                if key.code == KeyCode::Char('q') {
-                    self.quit = true;
-                }
-            }
+            KeyCode::Char('q') if !ctrl => self.quit = true,
             KeyCode::Char('j') | KeyCode::Down => self.list.move_by(1, len),
             KeyCode::Char('k') | KeyCode::Up => self.list.move_by(-1, len),
             KeyCode::Char('g') | KeyCode::Home => self.list.select(0, len),
@@ -273,8 +324,187 @@ impl App {
         }
     }
 
+    fn tree_key(&mut self, key: KeyEvent) {
+        if matches!(key.code, KeyCode::Char('q') | KeyCode::Esc) {
+            self.screen = Screen::Log;
+            self.focus = Focus::Graph;
+            return;
+        }
+        // Файлы выбранного коммита ещё грузятся: клавиши не должны попасть в прежнее дерево.
+        let selected = self.list.selected;
+        let Some(info) = self.info.as_mut().filter(|i| i.row == selected) else {
+            return;
+        };
+        let tree = &mut info.tree;
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => tree.move_by(1),
+            KeyCode::Char('k') | KeyCode::Up => tree.move_by(-1),
+            KeyCode::Char('g') | KeyCode::Home => tree.first(),
+            KeyCode::Char('G') | KeyCode::End => tree.last(),
+            KeyCode::Char('l') | KeyCode::Right => tree.enter(),
+            KeyCode::Char('h') | KeyCode::Left => tree.leave(),
+            KeyCode::Char(' ') | KeyCode::Enter => match tree.current_file().cloned() {
+                Some(fc) => self.open_split(&fc),
+                None => tree.toggle(),
+            },
+            _ => {}
+        }
+    }
+
+    fn split_len(&self) -> usize {
+        self.split
+            .as_ref()
+            .and_then(SplitView::current)
+            .map_or(0, |d| d.aligned.rows.len())
+    }
+
+    fn split_key(&mut self, key: KeyEvent) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let len = self.split_len();
+        let Some(split) = self.split.as_mut() else {
+            self.focus = Focus::Tree;
+            return;
+        };
+        let st = &mut split.state;
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc if !ctrl => self.focus = Focus::Tree,
+            KeyCode::Char('j') | KeyCode::Down => st.move_by(1, len),
+            KeyCode::Char('k') | KeyCode::Up => st.move_by(-1, len),
+            KeyCode::Char('g') | KeyCode::Home => st.goto(0, len),
+            KeyCode::Char('G') | KeyCode::End => st.goto(len.saturating_sub(1), len),
+            KeyCode::Char('d') if ctrl => {
+                let h = st.half();
+                st.page_by(h, len)
+            }
+            KeyCode::Char('u') if ctrl => {
+                let h = st.half();
+                st.page_by(-h, len)
+            }
+            KeyCode::PageDown => {
+                let h = st.height.max(1) as isize;
+                st.page_by(h, len)
+            }
+            KeyCode::PageUp => {
+                let h = st.height.max(1) as isize;
+                st.page_by(-h, len)
+            }
+            KeyCode::Char(']') | KeyCode::Char('[') => {
+                let Some(d) = split.diff.as_ref().filter(|d| d.req == split.req) else {
+                    return;
+                };
+                let next = key.code == KeyCode::Char(']');
+                let target = if next {
+                    d.aligned.next_hunk(split.state.cursor)
+                } else {
+                    d.aligned.prev_hunk(split.state.cursor)
+                };
+                match target {
+                    Some(row) => split.state.goto(row, len),
+                    None => self.status.info(if next {
+                        "Дальше изменений нет"
+                    } else {
+                        "Выше изменений нет"
+                    }),
+                }
+            }
+            KeyCode::Enter => self.edit_current(),
+            _ => {}
+        }
+    }
+
+    /// Enter в сплите: файл рабочей копии в редакторе на строке под курсором.
+    fn edit_current(&mut self) {
+        let Some(split) = &self.split else { return };
+        let Some(d) = split.current() else { return };
+        let path = self.git.root().join(&d.req.path);
+        if !path.is_file() {
+            self.status
+                .warn(format!("Файла {} нет в рабочей копии", d.req.path));
+            return;
+        }
+        let line = d.aligned.editor_line(split.state.cursor);
+        self.external = Some(External::Edit { path, line });
+    }
+
+    fn open_split(&mut self, fc: &FileChange) {
+        let Some(data) = self.data() else { return };
+        let Some(info) = &self.info else { return };
+        let commit = &data.log.commits[info.row];
+        let old_label = commit.parents.first().map_or("—".to_owned(), |&p| {
+            short(&data.log.commits[p].id).to_owned()
+        });
+        let req = DiffRequest {
+            path: fc.path.clone(),
+            old_path: fc.old_path.clone(),
+            old: fc.old_id.clone().map_or(Source::None, Source::Blob),
+            new: fc.new_id.clone().map_or(Source::None, Source::Blob),
+            old_label,
+            new_label: short(&commit.id).to_owned(),
+            submodule: fc.is_submodule(),
+        };
+        self.show_diff(req);
+    }
+
+    pub fn show_diff(&mut self, req: DiffRequest) {
+        match self.split.as_mut() {
+            Some(s) => s.req = req.clone(),
+            None => {
+                self.split = Some(SplitView {
+                    req: req.clone(),
+                    diff: None,
+                    state: SplitState::default(),
+                })
+            }
+        }
+        self.diff_worker.request(req);
+        self.screen = Screen::Diff;
+        self.focus = Focus::Split;
+    }
+
+    /// Дерево, которое показывается на текущем экране.
+    pub fn tree_mut(&mut self) -> Option<&mut Tree<FileChange>> {
+        self.info.as_mut().map(|i| &mut i.tree)
+    }
+
+    pub fn after_external(&mut self, r: Result<()>) {
+        if let Err(e) = r {
+            self.status.error(format!("{e:#}"));
+        }
+    }
+
     pub fn render(&mut self, frame: &mut Frame, gfx: &mut Gfx) {
-        log_screen::render(self, frame, gfx);
+        match self.screen {
+            Screen::Log => log_screen::render(self, frame, gfx),
+            Screen::Diff => diff_screen::render(self, frame),
+        }
+    }
+}
+
+/// Редактор: `GITEA_EDITOR` или nvim.
+pub fn editor() -> String {
+    std::env::var("GITEA_EDITOR")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "nvim".to_owned())
+}
+
+pub fn run_external(git: &Git, ext: &External) -> Result<()> {
+    match ext {
+        External::Edit { path, line } => {
+            let ed = editor();
+            let st = Command::new(&ed)
+                .arg(format!("+{line}"))
+                .arg("--")
+                .arg(path)
+                .current_dir(git.root())
+                .envs(git.env().iter().map(|(k, v)| (k, v)))
+                .status()
+                .with_context(|| format!("не удалось запустить {ed}"))?;
+            if !st.success() {
+                dlog!("{ed} завершился с {st}");
+            }
+            Ok(())
+        }
     }
 }
 
@@ -302,6 +532,13 @@ fn event_loop(session: &mut Session, app: &mut App) -> Result<()> {
         if app.quit {
             return Ok(());
         }
+        if let Some(ext) = app.external.take() {
+            let git = app.git.clone();
+            let r = session.suspend(|| run_external(&git, &ext))?;
+            app.after_external(r);
+            dirty = true;
+            continue;
+        }
         let timeout = if app.busy() {
             Duration::from_millis(15)
         } else {
@@ -315,7 +552,7 @@ fn event_loop(session: &mut Session, app: &mut App) -> Result<()> {
                 }
                 app.handle_event(ev);
                 dirty = true;
-                if app.quit || !event::poll(Duration::ZERO)? {
+                if app.quit || app.external.is_some() || !event::poll(Duration::ZERO)? {
                     break;
                 }
             }

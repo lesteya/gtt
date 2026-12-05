@@ -131,3 +131,50 @@ fn auto_mode_uses_kitty_only_for_known_terminals() {
     t.send("q");
     t.wait_exit();
 }
+
+#[test]
+fn enter_in_split_opens_editor_on_line_and_returns() {
+    let r = Repo::new();
+    let old: String = (1..=20).map(|i| format!("l{i}\n")).collect();
+    r.commit_files("one", &[("f.txt", &old)]);
+    r.commit_files("two", &[("f.txt", &old.replace("l7\n", "L7\n"))]);
+    let out = r.home.join("editor-args");
+    let script = r.home.join("editor.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", out.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let opts = Options {
+        env: vec![("GITEA_EDITOR".into(), script.display().to_string())],
+        ..Options::default()
+    };
+    let mut t = Term::spawn(&r, &[], opts);
+    t.wait_for("q выход");
+    t.wait_for("f.txt");
+    t.send(" ");
+    t.wait_for("l/h раскрыть");
+    t.send(" ");
+    t.wait_for("Enter nvim");
+    t.wait_for("L7");
+    t.send("\r");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !out.exists() {
+        assert!(std::time::Instant::now() < deadline, "редактор не запущен");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let args = std::fs::read_to_string(&out).unwrap();
+    let path = r.path().join("f.txt");
+    assert_eq!(args, format!("+7\n--\n{}\n", path.display()));
+    // После редактора gitea снова на экране.
+    t.wait_for("Enter nvim");
+    t.send("q");
+    t.wait_for("Пробел открыть");
+    t.send("q");
+    t.wait_for("q выход");
+    t.send("q");
+    assert!(t.wait_exit().success());
+}

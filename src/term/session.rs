@@ -103,8 +103,16 @@ impl Session {
         let r = f();
         enable_raw_mode()?;
         execute!(stdout(), EnterAlternateScreen)?;
-        self.terminal.clear()?;
+        self.full_redraw()?;
         Ok(r)
+    }
+
+    /// Следующий кадр перерисуется целиком. В отличие от `Terminal::clear`,
+    /// не запрашивает позицию курсора у терминала.
+    pub fn full_redraw(&mut self) -> Result<()> {
+        let area = self.terminal.size()?.into();
+        self.terminal.resize(area)?;
+        Ok(())
     }
 
     /// Новый размер клетки (после смены шрифта): сброс кэша картинок.
@@ -127,7 +135,7 @@ impl Session {
         if cell != cur {
             let palette = cache.palette.clone();
             cache.reset(cell, palette);
-            self.terminal.clear()?;
+            self.full_redraw()?;
         }
         Ok(())
     }
