@@ -1,10 +1,10 @@
 mod common;
 
 use common::Repo;
-use gitea::graph::palette::Palette;
-use gitea::term::session::Gfx;
-use gitea::ui::app::App;
-use gitea::ui::theme::Theme;
+use gtt::graph::palette::Palette;
+use gtt::term::session::Gfx;
+use gtt::ui::app::App;
+use gtt::ui::theme::Theme;
 use insta::assert_snapshot;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -52,7 +52,7 @@ fn draw(app: &mut App, gfx: &mut Gfx) -> String {
 #[test]
 fn log_screen_text_graph() {
     let r = fixture();
-    let mut app = App::new(r.gitea(), Theme::default());
+    let mut app = App::new(r.gtt(), Theme::default());
     let mut gfx = Gfx::Text(Palette::dark());
     app.load_sync();
     app.settle();
@@ -76,18 +76,18 @@ fn space_opens_tree_and_q_returns() {
             ("README.md", "3"),
         ],
     );
-    let mut app = App::new(r.gitea(), Theme::default());
+    let mut app = App::new(r.gtt(), Theme::default());
     let mut gfx = Gfx::Text(Palette::dark());
     app.load_sync();
     app.settle();
     draw(&mut app, &mut gfx);
     app.handle_key(key(' '));
-    assert_eq!(app.focus, gitea::ui::app::Focus::Tree);
+    assert_eq!(app.focus, gtt::ui::app::Focus::Tree);
     app.handle_key(key('j'));
     app.handle_key(key('j'));
     assert_snapshot!("tree_focus", draw(&mut app, &mut gfx));
     app.handle_key(key('h'));
     assert_snapshot!("tree_collapsed", draw(&mut app, &mut gfx));
     app.handle_key(key('q'));
-    assert_eq!(app.focus, gitea::ui::app::Focus::Graph);
+    assert_eq!(app.focus, gtt::ui::app::Focus::Graph);
 }

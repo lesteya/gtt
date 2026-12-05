@@ -1,10 +1,10 @@
 mod common;
 
 use common::Repo;
-use gitea::graph::palette::Palette;
-use gitea::term::session::Gfx;
-use gitea::ui::app::{App, External, Focus};
-use gitea::ui::theme::Theme;
+use gtt::graph::palette::Palette;
+use gtt::term::session::Gfx;
+use gtt::ui::app::{App, External, Focus};
+use gtt::ui::theme::Theme;
 use insta::assert_snapshot;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -56,7 +56,7 @@ fn fixture() -> Repo {
 #[test]
 fn checkboxes_and_split() {
     let r = fixture();
-    let mut app = App::new_commit(r.gitea(), Theme::default());
+    let mut app = App::new_commit(r.gtt(), Theme::default());
     app.start_status();
     app.settle();
     assert_snapshot!("initial", draw(&mut app));
@@ -99,7 +99,7 @@ fn checkboxes_and_split() {
 #[test]
 fn reload_keeps_checks_for_remaining_paths() {
     let r = fixture();
-    let mut app = App::new_commit(r.gitea(), Theme::default());
+    let mut app = App::new_commit(r.gtt(), Theme::default());
     app.start_status();
     app.settle();
     let st = app.commit.as_mut().unwrap();

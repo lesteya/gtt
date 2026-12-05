@@ -132,7 +132,7 @@ pub struct App {
     pub focus: Focus,
     pub external: Option<External>,
     pub quit: bool,
-    /// Режим `gitea commit`.
+    /// Режим `gtt commit`.
     pub commit: Option<CommitState>,
     pub(crate) status_loader: Option<Receiver<StatusResult>>,
 }
@@ -186,7 +186,7 @@ impl App {
         }
     }
 
-    /// Приложение в режиме `gitea commit`.
+    /// Приложение в режиме `gtt commit`.
     pub fn new_commit(git: Git, theme: Theme) -> App {
         let mut app = App::new(git, theme);
         app.commit = Some(CommitState::empty());
@@ -882,9 +882,9 @@ impl App {
     }
 }
 
-/// Редактор: `GITEA_EDITOR` или nvim.
+/// Редактор: `GTT_EDITOR` или nvim.
 pub fn editor() -> String {
-    std::env::var("GITEA_EDITOR")
+    std::env::var("GTT_EDITOR")
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "nvim".to_owned())
@@ -898,7 +898,7 @@ pub fn run_external(git: &Git, ext: &External) -> Result<bool> {
             let ok = git_commit::run(git, plan)?;
             if !ok {
                 use std::io::Write;
-                print!("\nКоммит не создан. Enter — вернуться в gitea ");
+                print!("\nКоммит не создан. Enter — вернуться в gtt ");
                 let _ = std::io::stdout().flush();
                 let mut line = String::new();
                 let _ = std::io::stdin().read_line(&mut line);
@@ -923,7 +923,7 @@ pub fn run_external(git: &Git, ext: &External) -> Result<bool> {
     }
 }
 
-/// Режим `gitea commit`.
+/// Режим `gtt commit`.
 pub fn run_commit(git: Git, mode: GraphMode) -> Result<()> {
     let mut session = Session::start(mode)?;
     let theme = Theme::new(session.probe.bg);
@@ -934,7 +934,7 @@ pub fn run_commit(git: Git, mode: GraphMode) -> Result<()> {
     res.and(fin)
 }
 
-/// Режим лога: `gitea`.
+/// Режим лога: `gtt`.
 pub fn run_log(git: Git, mode: GraphMode) -> Result<()> {
     let mut session = Session::start(mode)?;
     let theme = Theme::new(session.probe.bg);

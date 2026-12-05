@@ -148,7 +148,7 @@ fn enter_in_split_opens_editor_on_line_and_returns() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let opts = Options {
-        env: vec![("GITEA_EDITOR".into(), script.display().to_string())],
+        env: vec![("GTT_EDITOR".into(), script.display().to_string())],
         ..Options::default()
     };
     let mut t = Term::spawn(&r, &[], opts);
@@ -169,7 +169,7 @@ fn enter_in_split_opens_editor_on_line_and_returns() {
     let args = std::fs::read_to_string(&out).unwrap();
     let path = r.path().join("f.txt");
     assert_eq!(args, format!("+7\n--\n{}\n", path.display()));
-    // После редактора gitea снова на экране.
+    // После редактора gtt снова на экране.
     t.wait_for("Enter nvim");
     t.send("q");
     t.wait_for("Пробел открыть");

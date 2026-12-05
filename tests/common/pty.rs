@@ -1,4 +1,4 @@
-//! Запуск gitea в псевдотерминале: portable-pty + vt100. Заглушка терминала отвечает
+//! Запуск gtt в псевдотерминале: portable-pty + vt100. Заглушка терминала отвечает
 //! на DA1, `CSI 16 t`, OSC 11 и (по желанию) на kitty-запрос.
 
 use std::io::{Read, Write};
@@ -67,7 +67,7 @@ impl Term {
                 pixel_height: opts.rows * 16,
             })
             .unwrap();
-        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_gitea"));
+        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_gtt"));
         cmd.args(args);
         cmd.cwd(repo.path());
         cmd.env_clear();

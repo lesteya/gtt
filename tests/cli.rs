@@ -3,7 +3,7 @@ use std::process::Command;
 #[test]
 fn outside_repository_fails_with_message() {
     let dir = tempfile::tempdir().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_gitea"))
+    let out = Command::new(env!("CARGO_BIN_EXE_gtt"))
         .current_dir(dir.path())
         .env("GIT_CEILING_DIRECTORIES", dir.path().parent().unwrap())
         .output()
@@ -20,7 +20,7 @@ fn outside_repository_fails_with_message() {
 #[test]
 fn commit_mode_outside_repository_fails() {
     let dir = tempfile::tempdir().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_gitea"))
+    let out = Command::new(env!("CARGO_BIN_EXE_gtt"))
         .arg("commit")
         .current_dir(dir.path())
         .env("GIT_CEILING_DIRECTORIES", dir.path().parent().unwrap())

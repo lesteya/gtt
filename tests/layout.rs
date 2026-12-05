@@ -4,7 +4,7 @@ use common::Repo;
 use insta::assert_snapshot;
 
 fn graph(repo: &Repo) -> String {
-    gitea::debug::layout_text(&repo.gitea(), None).unwrap()
+    gtt::debug::layout_text(&repo.gtt(), None).unwrap()
 }
 
 #[test]

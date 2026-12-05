@@ -1,4 +1,4 @@
-# gitea — заметки для разработки
+# gtt — заметки для разработки
 
 Терминальная git-утилита (Rust + ratatui). Требования: `REQUIREMENTS.md`.
 
@@ -17,23 +17,23 @@ cargo fmt --check
 
 ## Служебные команды и переменные
 
-- `gitea debug layout [--max N]` — символьный граф и темы.
-- `gitea debug graph-png --start S --rows N --cell 16x34 --zoom 4 -o tmp/x.png` — PNG
+- `gtt debug layout [--max N]` — символьный граф и темы.
+- `gtt debug graph-png --start S --rows N --cell 16x34 --zoom 4 -o tmp/x.png` — PNG
   со строками графа, сложенными друг под другом (проверка стыков и геометрии).
-- `gitea debug graph-demo [--rows N] [--keep]` — граф Kitty-плейсхолдерами прямо в терминал.
-- `-C <dir>` — каталог репозитория; `--graph auto|kitty|text` или `GITEA_GRAPH`.
-- `GITEA_LOG=<файл>` — отладочный лог (`dlog!`), `GITEA_EDITOR` — редактор вместо nvim.
+- `gtt debug graph-demo [--rows N] [--keep]` — граф Kitty-плейсхолдерами прямо в терминал.
+- `-C <dir>` — каталог репозитория; `--graph auto|kitty|text` или `GTT_GRAPH`.
+- `GTT_LOG=<файл>` — отладочный лог (`dlog!`), `GTT_EDITOR` — редактор вместо nvim.
 - `tmp/` в `.gitignore`: туда кладутся фикстуры и PNG для ручной проверки.
 
 ## Тесты
 
 - `tests/common/mod.rs` — репозитории-фикстуры: настоящий git во временной папке,
   фиксированные даты (`GIT_*_DATE`), изолированный конфиг (`GIT_CONFIG_GLOBAL`, `HOME`, `TZ=UTC`).
-  `Repo::gitea()` даёт `git::Git` с тем же окружением.
+  `Repo::gtt()` даёт `git::Git` с тем же окружением.
 - `tests/common/pty.rs` — запуск бинарника в PTY (portable-pty + vt100); заглушка терминала
   отвечает на DA1, `CSI 16 t`, OSC 11 и по желанию на kitty `a=q`.
 - UI-снимки — через `TestBackend` (`App::load_sync`, `App::settle` ждут фоновую работу).
-- Ручной прогон: `tmux new-session -d -x 140 -y 30 '…gitea'`, `tmux send-keys`,
+- Ручной прогон: `tmux new-session -d -x 140 -y 30 '…gtt'`, `tmux send-keys`,
   `tmux capture-pane -p` (в shell нужен `LANG=en_US.UTF-8`, иначе вывод пустой).
 
 ## Зависимости

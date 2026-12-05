@@ -1,7 +1,7 @@
 mod common;
 
 use common::Repo;
-use gitea::git::checkout::{self, Outcome, Smart, Target, check_branch_name, smart_checkout};
+use gtt::git::checkout::{self, Outcome, Smart, Target, check_branch_name, smart_checkout};
 
 /// main: f.txt = "1\n2\n3\n"; other: f.txt с изменённой первой строкой.
 fn two_branches() -> Repo {
@@ -24,7 +24,7 @@ fn stash_count(r: &Repo) -> usize {
 #[test]
 fn local_branch_revision_and_new_branch() {
     let r = two_branches();
-    let g = r.gitea();
+    let g = r.gtt();
     assert_eq!(
         checkout::checkout(&g, &Target::Local("other".into()), false).unwrap(),
         Outcome::Done
@@ -62,7 +62,7 @@ fn tracking_branch_from_remote() {
         remote: "origin/feature".into(),
         local: "feature".into(),
     };
-    checkout::checkout(&r.gitea(), &t, false).unwrap();
+    checkout::checkout(&r.gtt(), &t, false).unwrap();
     assert_eq!(current(&r), "feature");
     assert_eq!(
         r.git(&["rev-parse", "--abbrev-ref", "feature@{upstream}"]),
@@ -73,7 +73,7 @@ fn tracking_branch_from_remote() {
 #[test]
 fn refused_because_of_tracked_and_untracked_files() {
     let r = two_branches();
-    let g = r.gitea();
+    let g = r.gtt();
     r.write("f.txt", "1\n2\nlocal\n");
     let out = checkout::checkout(&g, &Target::Local("other".into()), false).unwrap();
     assert_eq!(
@@ -100,7 +100,7 @@ fn refused_because_of_tracked_and_untracked_files() {
 fn smart_checkout_restores_changes() {
     let r = two_branches();
     r.write("f.txt", "1\n2\nlocal\n");
-    let res = smart_checkout(&r.gitea(), &Target::Local("other".into()), false).unwrap();
+    let res = smart_checkout(&r.gtt(), &Target::Local("other".into()), false).unwrap();
     assert_eq!(res, Smart::Done);
     assert_eq!(current(&r), "other");
     assert_eq!(r.read("f.txt"), "one\n2\nlocal\n");
@@ -111,7 +111,7 @@ fn smart_checkout_restores_changes() {
 fn smart_checkout_conflict_keeps_stash() {
     let r = two_branches();
     r.write("f.txt", "uno\n2\n3\n");
-    let res = smart_checkout(&r.gitea(), &Target::Local("other".into()), false).unwrap();
+    let res = smart_checkout(&r.gtt(), &Target::Local("other".into()), false).unwrap();
     assert!(
         matches!(res, Smart::Conflict(ref t) if t.contains("CONFLICT")),
         "{res:?}"
@@ -125,7 +125,7 @@ fn smart_checkout_conflict_keeps_stash() {
 fn smart_checkout_with_untracked_files() {
     let r = two_branches();
     r.write("o.txt", "мой\n");
-    let res = smart_checkout(&r.gitea(), &Target::Local("other".into()), true).unwrap();
+    let res = smart_checkout(&r.gtt(), &Target::Local("other".into()), true).unwrap();
     // o.txt есть в other: возврат untracked-файла конфликтует, stash остаётся.
     assert!(matches!(res, Smart::Conflict(_)), "{res:?}");
     assert_eq!(current(&r), "other");
@@ -140,14 +140,14 @@ fn foreign_stash_is_not_touched() {
     r.git(&["stash", "push", "-m", "foreign"]);
     assert_eq!(stash_count(&r), 1);
     // Чистое дерево: stash не создаётся, значит и pop не вызывается.
-    let res = smart_checkout(&r.gitea(), &Target::Local("other".into()), false).unwrap();
+    let res = smart_checkout(&r.gtt(), &Target::Local("other".into()), false).unwrap();
     assert_eq!(res, Smart::Done);
     assert_eq!(stash_count(&r), 1);
     assert!(r.git(&["stash", "list"]).contains("foreign"));
     // С изменениями: снимается и возвращается только свой stash.
     r.checkout("main");
     r.write("f.txt", "1\n2\nсвоё\n");
-    let res = smart_checkout(&r.gitea(), &Target::Local("other".into()), false).unwrap();
+    let res = smart_checkout(&r.gtt(), &Target::Local("other".into()), false).unwrap();
     assert_eq!(res, Smart::Done);
     assert_eq!(r.read("f.txt"), "one\n2\nсвоё\n");
     assert_eq!(stash_count(&r), 1);
@@ -159,7 +159,7 @@ fn force_checkout_discards_changes() {
     let r = two_branches();
     r.write("f.txt", "1\n2\nlocal\n");
     r.write("o.txt", "мешает\n");
-    checkout::checkout(&r.gitea(), &Target::Local("other".into()), true).unwrap();
+    checkout::checkout(&r.gtt(), &Target::Local("other".into()), true).unwrap();
     assert_eq!(current(&r), "other");
     assert_eq!(r.read("f.txt"), "one\n2\n3\n");
     assert_eq!(r.read("o.txt"), "o\n");

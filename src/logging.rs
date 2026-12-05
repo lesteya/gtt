@@ -1,4 +1,4 @@
-//! Отладочный лог в файл из переменной `GITEA_LOG`.
+//! Отладочный лог в файл из переменной `GTT_LOG`.
 
 use std::fs::File;
 use std::io::Write;
@@ -9,7 +9,7 @@ static LOG: OnceLock<Option<(Mutex<File>, Instant)>> = OnceLock::new();
 
 fn sink() -> &'static Option<(Mutex<File>, Instant)> {
     LOG.get_or_init(|| {
-        let path = std::env::var_os("GITEA_LOG")?;
+        let path = std::env::var_os("GTT_LOG")?;
         let file = File::options().create(true).append(true).open(path).ok()?;
         Some((Mutex::new(file), Instant::now()))
     })
@@ -27,7 +27,7 @@ pub fn write(args: std::fmt::Arguments) {
     }
 }
 
-/// `dlog!("...", args)` — запись в отладочный лог, если задан `GITEA_LOG`.
+/// `dlog!("...", args)` — запись в отладочный лог, если задан `GTT_LOG`.
 #[macro_export]
 macro_rules! dlog {
     ($($arg:tt)*) => {

@@ -1,10 +1,10 @@
 mod common;
 
 use common::Repo;
-use gitea::graph::palette::Palette;
-use gitea::term::session::Gfx;
-use gitea::ui::app::{App, Focus, Screen};
-use gitea::ui::theme::Theme;
+use gtt::graph::palette::Palette;
+use gtt::term::session::Gfx;
+use gtt::ui::app::{App, Focus, Screen};
+use gtt::ui::theme::Theme;
 use insta::assert_snapshot;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -45,7 +45,7 @@ fn split_view_of_modified_file() {
         .replace("line 6\n", "")
         .replace("line 10\n", "line 10\n\tinserted\n");
     r.commit_files("two", &[("src/a.txt", &new)]);
-    let mut app = App::new(r.gitea(), Theme::default());
+    let mut app = App::new(r.gtt(), Theme::default());
     app.load_sync();
     app.settle();
     draw(&mut app);
@@ -77,7 +77,7 @@ fn split_view_is_highlighted_in_background() {
     let r = Repo::new();
     r.commit_files("one", &[("main.rs", "fn main() {\n    let a = 1;\n}\n")]);
     r.commit_files("two", &[("main.rs", "fn main() {\n    let a = 2;\n}\n")]);
-    let mut app = App::new(r.gitea(), Theme::default());
+    let mut app = App::new(r.gtt(), Theme::default());
     app.load_sync();
     app.settle();
     draw(&mut app);

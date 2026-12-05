@@ -1,4 +1,4 @@
-//! Режим `gitea commit`: дерево изменений рабочей копии с галочками, коммит отмеченных.
+//! Режим `gtt commit`: дерево изменений рабочей копии с галочками, коммит отмеченных.
 
 use std::collections::HashSet;
 use std::sync::mpsc;
@@ -17,7 +17,7 @@ use crate::ui::widgets::file_tree::Check;
 
 pub struct CommitState {
     pub tree: Tree<FileChange>,
-    /// Отмеченные пути; живут только внутри gitea.
+    /// Отмеченные пути; живут только внутри gtt.
     pub checked: HashSet<String>,
     pub in_progress: Option<&'static str>,
     pub loaded: bool,

@@ -170,7 +170,7 @@ pub enum Smart {
     Conflict(String),
 }
 
-pub const STASH_MESSAGE: &str = "gitea: smart checkout";
+pub const STASH_MESSAGE: &str = "gtt: smart checkout";
 
 /// stash → checkout → stash pop. `pop` вызывается, только если stash действительно создан.
 pub fn smart_checkout(git: &Git, target: &Target, untracked: bool) -> Result<Smart> {

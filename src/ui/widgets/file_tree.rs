@@ -1,4 +1,4 @@
-//! Дерево изменённых файлов: статус A/M/D/R, папки раскрываются, галочки в `gitea commit`.
+//! Дерево изменённых файлов: статус A/M/D/R, папки раскрываются, галочки в `gtt commit`.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;

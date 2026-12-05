@@ -1,7 +1,7 @@
 mod common;
 
 use common::Repo;
-use gitea::git::changes::{FileChange, commit_changes};
+use gtt::git::changes::{FileChange, commit_changes};
 
 fn summary(ch: &[FileChange]) -> Vec<String> {
     let mut v: Vec<String> = ch
@@ -34,7 +34,7 @@ fn statuses_renames_and_unusual_paths() {
     r.write("c d/ё ж.txt", "new\n");
     r.git(&["add", "-A"]);
     let second = r.commit_files("second", &[]);
-    let git = r.gitea();
+    let git = r.gtt();
 
     let ch = commit_changes(&git, &second, true).unwrap();
     assert_eq!(
@@ -83,6 +83,6 @@ fn merge_is_compared_with_first_parent() {
     r.checkout("main");
     r.commit("main2");
     let m = r.merge("merge f", &["f"]);
-    let ch = commit_changes(&r.gitea(), &m, true).unwrap();
+    let ch = commit_changes(&r.gtt(), &m, true).unwrap();
     assert_eq!(summary(&ch), ["A feature.txt"]);
 }

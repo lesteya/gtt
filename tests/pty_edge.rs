@@ -49,7 +49,7 @@ fn detached_head_and_text_mode_in_tmux_like_terminal() {
     let opts = Options {
         env: vec![
             ("TERM_PROGRAM".into(), "tmux".into()),
-            ("GITEA_GRAPH".into(), "auto".into()),
+            ("GTT_GRAPH".into(), "auto".into()),
         ],
         ..Options::default()
     };
@@ -66,7 +66,7 @@ fn bare_repository_is_rejected() {
     r.commit("c1");
     let bare = r.home.join("bare.git");
     r.git(&["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_gitea"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_gtt"))
         .current_dir(&bare)
         .envs(r.env())
         .output()

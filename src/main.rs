@@ -4,11 +4,11 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-use gitea::git::Git;
+use gtt::git::Git;
 
 #[derive(Parser)]
 #[command(
-    name = "gitea",
+    name = "gtt",
     version,
     about = "Терминальный git-клиент с графом коммитов"
 )]
@@ -18,8 +18,8 @@ struct Cli {
     dir: Option<PathBuf>,
 
     /// Граф: auto — картинками в терминалах с Kitty graphics, иначе символами
-    #[arg(long, global = true, env = "GITEA_GRAPH", default_value = "auto")]
-    graph: gitea::term::probe::GraphMode,
+    #[arg(long, global = true, env = "GTT_GRAPH", default_value = "auto")]
+    graph: gtt::term::probe::GraphMode,
 
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -54,8 +54,8 @@ enum DebugCmd {
         #[arg(long, default_value_t = 40)]
         rows: usize,
         /// Размер клетки в пикселях
-        #[arg(long, default_value = "16x34", value_parser = gitea::debug::parse_cell)]
-        cell: gitea::graph::raster::CellSize,
+        #[arg(long, default_value = "16x34", value_parser = gtt::debug::parse_cell)]
+        cell: gtt::graph::raster::CellSize,
         /// Увеличение без сглаживания
         #[arg(long, default_value_t = 1)]
         zoom: u32,
@@ -79,7 +79,7 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("gitea: {err:#}");
+            eprintln!("gtt: {err:#}");
             ExitCode::FAILURE
         }
     }
@@ -92,18 +92,18 @@ fn run(cli: Cli) -> Result<()> {
     };
     let git = Git::discover(&dir)?;
     match cli.command {
-        None => gitea::ui::app::run_log(git, cli.graph)?,
-        Some(Cmd::Commit) => gitea::ui::app::run_commit(git, cli.graph)?,
+        None => gtt::ui::app::run_log(git, cli.graph)?,
+        Some(Cmd::Commit) => gtt::ui::app::run_commit(git, cli.graph)?,
         Some(Cmd::Debug { cmd }) => match cmd {
-            DebugCmd::Layout { max } => print!("{}", gitea::debug::layout_text(&git, max)?),
+            DebugCmd::Layout { max } => print!("{}", gtt::debug::layout_text(&git, max)?),
             DebugCmd::GraphPng {
                 start,
                 rows,
                 cell,
                 zoom,
                 output,
-            } => gitea::debug::graph_png(&git, start, rows, cell, zoom, &output)?,
-            DebugCmd::GraphDemo { rows, keep } => gitea::debug::graph_demo(&git, rows, keep)?,
+            } => gtt::debug::graph_png(&git, start, rows, cell, zoom, &output)?,
+            DebugCmd::GraphDemo { rows, keep } => gtt::debug::graph_demo(&git, rows, keep)?,
         },
     }
     Ok(())

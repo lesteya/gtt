@@ -38,7 +38,7 @@ fn spawn(r: &Repo, script: &Path) -> Term {
 #[test]
 fn commit_checked_files_with_editor() {
     let r = fixture();
-    let script = editor(&r, "ed.sh", "from gitea");
+    let script = editor(&r, "ed.sh", "from gtt");
     let mut t = spawn(&r, &script);
     t.wait_for("Изменения · 2/3");
     // Курсор на a.txt: снять галочку, отметить new.txt.
@@ -48,10 +48,10 @@ fn commit_checked_files_with_editor() {
     t.wait_for("Изменения · 2/3");
     t.send("c");
     t.wait_for("Коммит создан");
-    t.wait_for("from gitea");
+    t.wait_for("from gtt");
     // Список перечитан: остался только a.txt, галочка с него снята.
     t.wait_for("Изменения · 0/1");
-    assert_eq!(r.git(&["log", "-1", "--format=%s"]), "from gitea");
+    assert_eq!(r.git(&["log", "-1", "--format=%s"]), "from gtt");
     let files = r.git(&["show", "--name-only", "--format=", "HEAD"]);
     assert_eq!(files, "b.txt\nnew.txt");
     t.send("q");
@@ -68,7 +68,7 @@ fn cancelled_commit_waits_for_enter_and_restores_untracked() {
     t.wait_for("Изменения · 3/3");
     let head = r.head();
     t.send("c");
-    t.wait_for("Enter — вернуться в gitea");
+    t.wait_for("Enter — вернуться в gtt");
     t.send("\r");
     t.wait_for("Коммит не создан");
     t.wait_for("Изменения · 3/3");

@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use gitea::git::Git;
+use gtt::git::Git;
 
 /// 2026-01-01 00:00 UTC.
 const BASE_TIME: i64 = 1_767_225_600;
@@ -71,8 +71,8 @@ impl Repo {
         &self.work
     }
 
-    /// `gitea::git::Git` для этого репозитория с тем же изолированным окружением.
-    pub fn gitea(&self) -> Git {
+    /// `gtt::git::Git` для этого репозитория с тем же изолированным окружением.
+    pub fn gtt(&self) -> Git {
         Git::discover_with_env(&self.work, self.env()).unwrap()
     }
 

@@ -4,9 +4,9 @@ use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 
 use common::Repo;
-use gitea::git::Git;
-use gitea::git::changes::{FileChange, worktree_changes};
-use gitea::git::commit::{self, plan};
+use gtt::git::Git;
+use gtt::git::changes::{FileChange, worktree_changes};
+use gtt::git::commit::{self, plan};
 
 /// Git с редактором-заглушкой: пишет `msg` в файл сообщения (пустая строка — отмена).
 fn git_with_editor(r: &Repo, msg: &str) -> Git {
@@ -24,7 +24,7 @@ fn git_with_editor(r: &Repo, msg: &str) -> Git {
 }
 
 fn status(r: &Repo) -> Vec<FileChange> {
-    worktree_changes(&r.gitea()).unwrap()
+    worktree_changes(&r.gtt()).unwrap()
 }
 
 fn pick<'a>(st: &'a [FileChange], paths: &[&str]) -> Vec<&'a FileChange> {
@@ -144,7 +144,7 @@ fn merge_in_progress_uses_add_and_plain_commit() {
     r.commit_files("main", &[("a.txt", "main\n")]);
     let out = r.git_output(&["merge", "side"]);
     assert!(!out.status.success());
-    let g = r.gitea();
+    let g = r.gtt();
     assert_eq!(commit::in_progress(&g), Some("merge"));
     r.write("a.txt", "resolved\n");
     let st = status(&r);
@@ -166,8 +166,8 @@ fn default_editor_only_when_nothing_configured() {
     let user_editor = ["GIT_EDITOR", "VISUAL", "EDITOR"]
         .iter()
         .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
-    assert_eq!(commit::needs_default_editor(&r.gitea()), !user_editor);
+    assert_eq!(commit::needs_default_editor(&r.gtt()), !user_editor);
     assert!(!commit::needs_default_editor(&git_with_editor(&r, "x")));
     r.git(&["config", "core.editor", "vim"]);
-    assert!(!commit::needs_default_editor(&r.gitea()));
+    assert!(!commit::needs_default_editor(&r.gtt()));
 }
