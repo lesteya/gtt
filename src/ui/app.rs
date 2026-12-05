@@ -18,6 +18,7 @@ use crate::dlog;
 use crate::git::Git;
 use crate::git::blob::Source;
 use crate::git::changes::FileChange;
+use crate::git::checkout::{self, Action, MenuItem, Outcome, Smart, Target};
 use crate::highlight::{self, LineSpans};
 use crate::history::{CommitInfo, LogData};
 use crate::term::probe::GraphMode;
@@ -70,6 +71,34 @@ impl SplitView {
     }
 }
 
+/// Попап поверх экрана.
+#[derive(Debug, Clone)]
+pub enum Popup {
+    Menu {
+        items: Vec<MenuItem>,
+        cursor: usize,
+    },
+    /// git отказался из-за локальных изменений.
+    Blocked {
+        target: Target,
+        files: Vec<String>,
+        untracked: bool,
+        cursor: usize,
+    },
+    ConfirmForce {
+        target: Target,
+        cursor: usize,
+    },
+    NewBranch {
+        at: String,
+        value: String,
+        error: Option<String>,
+    },
+}
+
+pub const BLOCKED_ITEMS: [&str; 3] = ["Smart Checkout", "Force Checkout", "Cancel"];
+pub const FORCE_ITEMS: [&str; 2] = ["Force Checkout", "Cancel"];
+
 /// Задание на подсветку: стороны диффа, которых нет в кэше.
 pub struct HlJob {
     pub gen_: u64,
@@ -93,6 +122,7 @@ pub struct App {
     hl_gen: Arc<AtomicU64>,
     pub hl_cache: lru::LruCache<highlight::Key, Arc<Vec<LineSpans>>>,
     pub status: Status,
+    pub popup: Option<Popup>,
     pub screen: Screen,
     pub focus: Focus,
     pub external: Option<External>,
@@ -138,6 +168,7 @@ impl App {
             hl_gen,
             hl_cache: lru::LruCache::new(NonZeroUsize::new(16).unwrap()),
             status: Status::default(),
+            popup: None,
             screen: Screen::Log,
             focus: Focus::Graph,
             external: None,
@@ -365,6 +396,10 @@ impl App {
             return;
         }
         self.status.clear();
+        if self.popup.is_some() {
+            self.popup_key(key);
+            return;
+        }
         match self.focus {
             Focus::Graph => self.graph_key(key),
             Focus::Tree => self.tree_key(key),
@@ -398,6 +433,7 @@ impl App {
                 let h = self.list.height.max(1) as isize;
                 self.list.page_by(-h, len)
             }
+            KeyCode::Enter if len > 0 => self.open_menu(),
             KeyCode::Char(' ') if len > 0 => match &self.info {
                 Some(info) if info.row == self.list.selected && info.tree.is_empty() => {
                     self.status.info("В коммите нет изменённых файлов")
@@ -408,6 +444,148 @@ impl App {
         }
         if self.list.selected != before {
             self.request_info();
+        }
+    }
+
+    fn open_menu(&mut self) {
+        let Some(data) = self.data() else { return };
+        let id = &data.log.commits[self.list.selected].id;
+        self.popup = Some(Popup::Menu {
+            items: checkout::menu(&data.refs, id),
+            cursor: 0,
+        });
+    }
+
+    fn popup_key(&mut self, key: KeyEvent) {
+        let Some(mut popup) = self.popup.take() else {
+            return;
+        };
+        let code = key.code;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Popup::NewBranch { at, value, error } = &mut popup {
+            match code {
+                KeyCode::Esc => return,
+                KeyCode::Enter => {
+                    let name = value.trim().to_owned();
+                    match checkout::check_branch_name(&self.git, &name) {
+                        Ok(()) => {
+                            let t = Target::NewBranch {
+                                name,
+                                at: at.clone(),
+                            };
+                            self.do_checkout(t);
+                            return;
+                        }
+                        Err(e) => *error = Some(e),
+                    }
+                }
+                KeyCode::Backspace => {
+                    value.pop();
+                    *error = None;
+                }
+                KeyCode::Char(c) if !ctrl => {
+                    value.push(c);
+                    *error = None;
+                }
+                _ => {}
+            }
+            self.popup = Some(popup);
+            return;
+        }
+        let len = match &popup {
+            Popup::Menu { items, .. } => items.len(),
+            Popup::Blocked { .. } => BLOCKED_ITEMS.len(),
+            Popup::ConfirmForce { .. } => FORCE_ITEMS.len(),
+            Popup::NewBranch { .. } => 0,
+        };
+        let cursor = match &mut popup {
+            Popup::Menu { cursor, .. }
+            | Popup::Blocked { cursor, .. }
+            | Popup::ConfirmForce { cursor, .. } => cursor,
+            Popup::NewBranch { .. } => return,
+        };
+        match code {
+            KeyCode::Esc | KeyCode::Char('q') => return,
+            KeyCode::Char('j') | KeyCode::Down => *cursor = (*cursor + 1).min(len - 1),
+            KeyCode::Char('k') | KeyCode::Up => *cursor = cursor.saturating_sub(1),
+            KeyCode::Enter => {
+                let i = *cursor;
+                match popup {
+                    Popup::Menu { items, .. } => match items[i].action.clone() {
+                        Action::Checkout(t) => self.do_checkout(t),
+                        Action::NewBranch(at) => {
+                            self.popup = Some(Popup::NewBranch {
+                                at,
+                                value: String::new(),
+                                error: None,
+                            })
+                        }
+                    },
+                    Popup::Blocked {
+                        target, untracked, ..
+                    } => match i {
+                        0 => self.do_smart_checkout(target, untracked),
+                        1 => self.popup = Some(Popup::ConfirmForce { target, cursor: 1 }),
+                        _ => {}
+                    },
+                    Popup::ConfirmForce { target, .. } => {
+                        if i == 0 {
+                            self.do_force_checkout(target);
+                        }
+                    }
+                    Popup::NewBranch { .. } => {}
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.popup = Some(popup);
+    }
+
+    fn checked_out(&mut self, msg: String) {
+        self.status.info(msg);
+        self.screen = Screen::Log;
+        self.focus = Focus::Graph;
+        self.start_loading();
+    }
+
+    fn do_checkout(&mut self, target: Target) {
+        match checkout::checkout(&self.git, &target, false) {
+            Ok(Outcome::Done) => self.checked_out(target.done_message()),
+            Ok(Outcome::Blocked { files, untracked }) => {
+                self.popup = Some(Popup::Blocked {
+                    target,
+                    files,
+                    untracked,
+                    cursor: 0,
+                })
+            }
+            Err(e) => self.status.error(checkout::error_text(&e)),
+        }
+    }
+
+    fn do_smart_checkout(&mut self, target: Target, untracked: bool) {
+        match checkout::smart_checkout(&self.git, &target, untracked) {
+            Ok(Smart::Done) => self.checked_out(target.done_message()),
+            Ok(Smart::Conflict(text)) => {
+                self.checked_out(String::new());
+                self.status.warn(format!(
+                    "{}, но изменения вернулись с конфликтом; stash сохранён ({})",
+                    target.done_message(),
+                    text.lines()
+                        .find(|l| l.contains("CONFLICT"))
+                        .or_else(|| text.lines().find(|l| !l.trim().is_empty()))
+                        .unwrap_or("")
+                ));
+            }
+            Err(e) => self.status.error(checkout::error_text(&e)),
+        }
+    }
+
+    fn do_force_checkout(&mut self, target: Target) {
+        match checkout::checkout(&self.git, &target, true) {
+            Ok(_) => self.checked_out(target.done_message()),
+            Err(e) => self.status.error(checkout::error_text(&e)),
         }
     }
 
@@ -563,6 +741,59 @@ impl App {
         match self.screen {
             Screen::Log => log_screen::render(self, frame, gfx),
             Screen::Diff => diff_screen::render(self, frame),
+        }
+        self.render_popup(frame);
+    }
+
+    fn render_popup(&self, frame: &mut Frame) {
+        use crate::ui::widgets::popup;
+        let Some(p) = &self.popup else { return };
+        let area = frame.area();
+        let buf = frame.buffer_mut();
+        let theme = &self.theme;
+        match p {
+            Popup::Menu { items, cursor } => {
+                let labels: Vec<String> = items.iter().map(|i| i.label.clone()).collect();
+                popup::render_choice(buf, area, "Действия", &[], &labels, *cursor, theme);
+            }
+            Popup::Blocked { files, cursor, .. } => {
+                let mut body =
+                    vec!["Checkout невозможен: будут перезаписаны локальные изменения".to_owned()];
+                const MAX: usize = 8;
+                body.extend(files.iter().take(MAX).map(|f| format!("  {f}")));
+                if files.len() > MAX {
+                    body.push(format!("  … и ещё {}", files.len() - MAX));
+                }
+                let items: Vec<String> = BLOCKED_ITEMS.iter().map(|s| s.to_string()).collect();
+                popup::render_choice(
+                    buf,
+                    area,
+                    "Локальные изменения",
+                    &body,
+                    &items,
+                    *cursor,
+                    theme,
+                );
+            }
+            Popup::ConfirmForce { cursor, .. } => {
+                let body = vec![
+                    "Незакоммиченные изменения отслеживаемых файлов и мешающие".to_owned(),
+                    "untracked-файлы будут потеряны безвозвратно.".to_owned(),
+                ];
+                let items: Vec<String> = FORCE_ITEMS.iter().map(|s| s.to_string()).collect();
+                popup::render_choice(buf, area, "Force Checkout", &body, &items, *cursor, theme);
+            }
+            Popup::NewBranch { at, value, error } => {
+                popup::render_input(
+                    buf,
+                    area,
+                    "New Branch",
+                    &format!("Имя ветки от {}:", short(at)),
+                    value,
+                    error.as_deref(),
+                    theme,
+                );
+            }
         }
     }
 }

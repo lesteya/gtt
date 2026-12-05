@@ -23,9 +23,13 @@ pub fn block<'a>(title: &'a str, focused: bool, theme: &Theme) -> Block<'a> {
 
 pub fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
     match app.focus {
+        _ if app.popup.is_some() => {
+            vec![("j/k", "выбор"), ("Enter", "выполнить"), ("Esc", "закрыть")]
+        }
         Focus::Graph => vec![
             ("j/k", "коммит"),
             ("Пробел", "файлы"),
+            ("Enter", "действия"),
             ("g/G", "начало/конец"),
             ("^d/^u", "полстраницы"),
             ("q", "выход"),
