@@ -67,7 +67,7 @@ pub fn render(
             let mut spans = vec![Span::raw(" ")];
             let mut used = 1;
             for (k, v) in hints {
-                let w = width(k) + width(v) + 3;
+                let w = width(k) + width(v) + 4;
                 if used + w > room {
                     break;
                 }

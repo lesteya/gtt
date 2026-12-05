@@ -3,6 +3,7 @@
 pub mod blob;
 pub mod changes;
 pub mod checkout;
+pub mod commit;
 pub mod log;
 pub mod refs;
 

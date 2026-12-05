@@ -19,15 +19,39 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     let focus = app.focus;
     let buf = frame.buffer_mut();
 
-    let tree_title = match app.info.as_ref().zip(app.data()) {
-        Some((i, d)) => format!("Файлы · {}", short(&d.log.commits[i.row].id)),
-        None => "Файлы".to_owned(),
+    let tree_title = match (&app.commit, app.info.as_ref().zip(app.data())) {
+        (Some(st), _) => format!(
+            "Изменения · {}/{}",
+            st.checked_files().len(),
+            st.tree.all_files().len()
+        ),
+        (None, Some((i, d))) => format!("Файлы · {}", short(&d.log.commits[i.row].id)),
+        _ => "Файлы".to_owned(),
     };
     let tb = block(&tree_title, focus == Focus::Tree, &theme);
     let inner = tb.inner(left);
     tb.render(left, buf);
-    if let Some(tree) = app.tree_mut() {
-        file_tree::render(buf, inner, tree, &theme, focus == Focus::Tree, None);
+    match app.commit.as_mut() {
+        Some(st) if st.loaded && st.tree.is_empty() => centered(buf, inner, "Нет изменений"),
+        Some(st) if !st.loaded => centered(buf, inner, "Загрузка…"),
+        Some(st) => {
+            let checks: Vec<file_tree::Check> =
+                (0..st.tree.nodes().len()).map(|i| st.check_of(i)).collect();
+            let check = |i: usize| checks[i];
+            file_tree::render(
+                buf,
+                inner,
+                &mut st.tree,
+                &theme,
+                focus == Focus::Tree,
+                Some(&check),
+            );
+        }
+        None => {
+            if let Some(tree) = app.tree_mut() {
+                file_tree::render(buf, inner, tree, &theme, focus == Focus::Tree, None);
+            }
+        }
     }
 
     let title = match &app.split {
@@ -60,6 +84,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             ),
             None => centered(buf, inner, "Загрузка…"),
         }
+    } else {
+        centered(buf, inner, "Пробел на файле — показать изменения");
     }
 
     let busy = app.busy();

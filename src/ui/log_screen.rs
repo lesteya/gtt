@@ -11,14 +11,18 @@ use crate::ui::theme::Theme;
 use crate::ui::widgets::{commit_list, details, file_tree, status_line};
 
 pub fn block<'a>(title: &'a str, focused: bool, theme: &Theme) -> Block<'a> {
-    Block::bordered()
+    let b = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(if focused {
             theme.border_focus()
         } else {
             theme.border()
-        })
-        .title(Line::styled(format!(" {title} "), theme.title(focused)))
+        });
+    if title.is_empty() {
+        b
+    } else {
+        b.title(Line::styled(format!(" {title} "), theme.title(focused)))
+    }
 }
 
 pub fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
@@ -26,6 +30,25 @@ pub fn hints(app: &App) -> Vec<(&'static str, &'static str)> {
         _ if app.popup.is_some() => {
             vec![("j/k", "выбор"), ("Enter", "выполнить"), ("Esc", "закрыть")]
         }
+        Focus::Tree if app.commit.is_some() => vec![
+            ("x", "галочка"),
+            ("a", "все"),
+            ("c", "коммит"),
+            ("A", "amend"),
+            ("r", "обновить"),
+            ("Пробел", "открыть"),
+            ("l/h", "раскрыть/свернуть"),
+            ("q", "выход"),
+        ],
+        Focus::Split if app.commit.is_some() => vec![
+            ("j/k", "строка"),
+            ("]/[", "изменение"),
+            ("x", "галочка"),
+            ("c", "коммит"),
+            ("A", "amend"),
+            ("Enter", "nvim"),
+            ("q", "к дереву"),
+        ],
         Focus::Graph => vec![
             ("j/k", "коммит"),
             ("Пробел", "файлы"),

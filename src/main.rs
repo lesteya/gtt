@@ -93,7 +93,7 @@ fn run(cli: Cli) -> Result<()> {
     let git = Git::discover(&dir)?;
     match cli.command {
         None => gitea::ui::app::run_log(git, cli.graph)?,
-        Some(Cmd::Commit) => println!("commit: {}", git.root().display()),
+        Some(Cmd::Commit) => gitea::ui::app::run_commit(git, cli.graph)?,
         Some(Cmd::Debug { cmd }) => match cmd {
             DebugCmd::Layout { max } => print!("{}", gitea::debug::layout_text(&git, max)?),
             DebugCmd::GraphPng {

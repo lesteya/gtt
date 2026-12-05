@@ -87,3 +87,138 @@ pub fn parse_raw(data: &[u8]) -> Vec<FileChange> {
     }
     out
 }
+
+/// Изменения рабочей копии относительно HEAD (`git status --porcelain=v2 -z`).
+/// `new_id` всегда `None`: новая версия читается с диска.
+pub fn worktree_changes(git: &Git) -> Result<Vec<FileChange>> {
+    let out = git.run(["status", "--porcelain=v2", "-z", "--untracked-files=all"])?;
+    Ok(parse_status(&out))
+}
+
+fn mode(s: &str) -> u32 {
+    u32::from_str_radix(s, 8).unwrap_or(0)
+}
+
+/// Разбор `--porcelain=v2 -z`: статус считается как HEAD против рабочей копии.
+pub fn parse_status(data: &[u8]) -> Vec<FileChange> {
+    let text = String::from_utf8_lossy(data);
+    let mut fields = text.split('\0');
+    let mut out = Vec::new();
+    let entry = |status: char,
+                 path: &str,
+                 old_path: Option<String>,
+                 m_head: &str,
+                 h_head: &str,
+                 m_wt: &str| {
+        FileChange {
+            status,
+            path: path.to_owned(),
+            old_path,
+            old_id: id(h_head).filter(|_| mode(m_head) != 0),
+            new_id: None,
+            old_mode: mode(m_head),
+            new_mode: mode(m_wt),
+        }
+    };
+    while let Some(rec) = fields.next() {
+        let Some((kind, rest)) = rec.split_once(' ') else {
+            continue;
+        };
+        match kind {
+            "1" => {
+                // XY sub mH mI mW hH hI path
+                let f: Vec<&str> = rest.splitn(8, ' ').collect();
+                let [_, _, m_h, _, m_w, h_h, _, path] = f[..] else {
+                    continue;
+                };
+                let status = match (mode(m_h) != 0, mode(m_w) != 0) {
+                    (false, true) => 'A',
+                    (true, false) => 'D',
+                    (true, true) => 'M',
+                    (false, false) => continue,
+                };
+                out.push(entry(status, path, None, m_h, h_h, m_w));
+            }
+            "2" => {
+                // XY sub mH mI mW hH hI Xscore path \0 origPath
+                let f: Vec<&str> = rest.splitn(9, ' ').collect();
+                let [xy, _, m_h, _, m_w, h_h, _, score, path] = f[..] else {
+                    continue;
+                };
+                let Some(orig) = fields.next() else { break };
+                let copy = score.starts_with('C') || xy.starts_with('C');
+                let status = if mode(m_w) == 0 {
+                    'D'
+                } else if copy {
+                    'C'
+                } else {
+                    'R'
+                };
+                out.push(entry(status, path, Some(orig.to_owned()), m_h, h_h, m_w));
+            }
+            "u" => {
+                // XY sub m1 m2 m3 mW h1 h2 h3 path; HEAD — сторона «ours» (2).
+                let f: Vec<&str> = rest.splitn(10, ' ').collect();
+                let [_, _, _, m2, _, m_w, _, h2, _, path] = f[..] else {
+                    continue;
+                };
+                out.push(entry('U', path, None, m2, h2, m_w));
+            }
+            "?" => out.push(FileChange {
+                status: '?',
+                path: rest.to_owned(),
+                old_path: None,
+                old_id: None,
+                new_id: None,
+                old_mode: 0,
+                new_mode: 0o100644,
+            }),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_v2_records() {
+        let h = "1111111111111111111111111111111111111111";
+        let z = ZERO_ID;
+        let data = format!(
+            "1 .M N... 100644 100644 100644 {h} {h} mod.txt\0\
+             1 A. N... 000000 100644 100644 {z} {h} new file.txt\0\
+             1 .D N... 100644 100644 000000 {h} {h} gone.txt\0\
+             1 AD N... 000000 100644 000000 {z} {h} ghost.txt\0\
+             2 R. N... 100644 100644 100644 {h} {h} R100 dir/new.txt\0dir/old.txt\0\
+             u UU N... 100644 100644 100644 100644 {h} {h} {h} conflict.txt\0\
+             ? папка/неотслеживаемый.txt\0"
+        );
+        let st = parse_status(data.as_bytes());
+        let s: Vec<String> = st
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {} {:?} {}",
+                    c.status,
+                    c.path,
+                    c.old_path,
+                    c.old_id.is_some()
+                )
+            })
+            .collect();
+        assert_eq!(
+            s,
+            [
+                "M mod.txt None true",
+                "A new file.txt None false",
+                "D gone.txt None true",
+                "R dir/new.txt Some(\"dir/old.txt\") true",
+                "U conflict.txt None true",
+                "? папка/неотслеживаемый.txt None false",
+            ]
+        );
+    }
+}

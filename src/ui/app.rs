@@ -19,11 +19,13 @@ use crate::git::Git;
 use crate::git::blob::Source;
 use crate::git::changes::FileChange;
 use crate::git::checkout::{self, Action, MenuItem, Outcome, Smart, Target};
+use crate::git::commit::{self as git_commit, Plan};
 use crate::highlight::{self, LineSpans};
 use crate::history::{CommitInfo, LogData};
 use crate::term::probe::GraphMode;
 use crate::term::session::{Gfx, Session};
 use crate::tree::Tree;
+use crate::ui::commit_mode::{CommitState, StatusResult, worktree_request};
 use crate::ui::theme::Theme;
 use crate::ui::widgets::commit_list::ListState;
 use crate::ui::widgets::split_view::SplitState;
@@ -56,6 +58,7 @@ pub enum Focus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum External {
     Edit { path: PathBuf, line: u32 },
+    Commit(Plan),
 }
 
 pub struct SplitView {
@@ -63,6 +66,8 @@ pub struct SplitView {
     /// Последний загруженный дифф (пока грузится новый — прежний).
     pub diff: Option<FileDiff>,
     pub state: SplitState,
+    /// Новый дифф того же файла: сохранить курсор, а не прыгать к первому изменению.
+    keep_cursor: bool,
 }
 
 impl SplitView {
@@ -127,6 +132,9 @@ pub struct App {
     pub focus: Focus,
     pub external: Option<External>,
     pub quit: bool,
+    /// Режим `gitea commit`.
+    pub commit: Option<CommitState>,
+    pub(crate) status_loader: Option<Receiver<StatusResult>>,
 }
 
 pub fn short(id: &str) -> &str {
@@ -173,7 +181,18 @@ impl App {
             focus: Focus::Graph,
             external: None,
             quit: false,
+            commit: None,
+            status_loader: None,
         }
+    }
+
+    /// Приложение в режиме `gitea commit`.
+    pub fn new_commit(git: Git, theme: Theme) -> App {
+        let mut app = App::new(git, theme);
+        app.commit = Some(CommitState::empty());
+        app.screen = Screen::Diff;
+        app.focus = Focus::Tree;
+        app
     }
 
     pub fn data(&self) -> Option<&Arc<LogData>> {
@@ -249,6 +268,7 @@ impl App {
 
     pub fn busy(&self) -> bool {
         self.loader.is_some()
+            || self.status_loader.is_some()
             || self.info_worker.busy()
             || self.diff_worker.busy()
             || self.hl_worker.busy()
@@ -266,6 +286,20 @@ impl App {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.loader = None;
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if let Some(rx) = &self.status_loader {
+            match rx.try_recv() {
+                Ok(r) => {
+                    self.status_loader = None;
+                    self.apply_status(r);
+                    changed = true;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.status_loader = None;
                     changed = true;
                 }
                 Err(TryRecvError::Empty) => {}
@@ -344,11 +378,17 @@ impl App {
                 let len = d.aligned.rows.len();
                 let first = d.aligned.hunks.first().copied().unwrap_or(0);
                 split.diff = Some(d);
-                split.state = SplitState {
-                    height: split.state.height,
-                    ..SplitState::default()
-                };
-                split.state.goto(first, len);
+                if split.keep_cursor {
+                    split.keep_cursor = false;
+                    split.state.cursor = split.state.cursor.min(len.saturating_sub(1));
+                    split.state.scroll_into_view(len);
+                } else {
+                    split.state = SplitState {
+                        height: split.state.height,
+                        ..SplitState::default()
+                    };
+                    split.state.goto(first, len);
+                }
                 self.request_highlight();
             }
             Err(e) => self.status.error(format!("{e:#}")),
@@ -361,6 +401,11 @@ impl App {
             && let Ok(r) = rx.recv()
         {
             self.apply_loaded(r);
+        }
+        if let Some(rx) = self.status_loader.take()
+            && let Ok(r) = rx.recv()
+        {
+            self.apply_status(r);
         }
         while self.info_worker.busy() {
             match self.info_worker.recv() {
@@ -398,6 +443,9 @@ impl App {
         self.status.clear();
         if self.popup.is_some() {
             self.popup_key(key);
+            return;
+        }
+        if self.focus != Focus::Graph && self.commit_key(key) {
             return;
         }
         match self.focus {
@@ -595,12 +643,14 @@ impl App {
             self.focus = Focus::Graph;
             return;
         }
-        // Файлы выбранного коммита ещё грузятся: клавиши не должны попасть в прежнее дерево.
+        let commit_mode = self.commit.is_some();
         let selected = self.list.selected;
-        let Some(info) = self.info.as_mut().filter(|i| i.row == selected) else {
-            return;
+        let tree = match (&mut self.commit, &mut self.info) {
+            (Some(st), _) => &mut st.tree,
+            // Файлы выбранного коммита ещё грузятся: клавиши не должны попасть в прежнее дерево.
+            (None, Some(info)) if info.row == selected => &mut info.tree,
+            _ => return,
         };
-        let tree = &mut info.tree;
         match key.code {
             KeyCode::Char('j') | KeyCode::Down => tree.move_by(1),
             KeyCode::Char('k') | KeyCode::Up => tree.move_by(-1),
@@ -609,6 +659,7 @@ impl App {
             KeyCode::Char('l') | KeyCode::Right => tree.enter(),
             KeyCode::Char('h') | KeyCode::Left => tree.leave(),
             KeyCode::Char(' ') | KeyCode::Enter => match tree.current_file().cloned() {
+                Some(fc) if commit_mode => self.show_diff(worktree_request(&fc)),
                 Some(fc) => self.open_split(&fc),
                 None => tree.toggle(),
             },
@@ -682,6 +733,10 @@ impl App {
         let Some(split) = &self.split else { return };
         let Some(d) = split.current() else { return };
         let path = self.git.root().join(&d.req.path);
+        if self.commit.is_some() && d.new.source == Source::None {
+            self.status.warn(format!("Файл {} удалён", d.req.path));
+            return;
+        }
         if !path.is_file() {
             self.status
                 .warn(format!("Файла {} нет в рабочей копии", d.req.path));
@@ -711,33 +766,62 @@ impl App {
     }
 
     pub fn show_diff(&mut self, req: DiffRequest) {
+        self.set_diff(req, false);
+        self.screen = Screen::Diff;
+        self.focus = Focus::Split;
+    }
+
+    /// Перечитать дифф того же файла, сохранив курсор и фокус.
+    pub fn reload_diff(&mut self, req: DiffRequest) {
+        self.set_diff(req, true);
+    }
+
+    fn set_diff(&mut self, req: DiffRequest, keep_cursor: bool) {
         match self.split.as_mut() {
-            Some(s) => s.req = req.clone(),
+            Some(s) => {
+                s.req = req.clone();
+                s.keep_cursor = keep_cursor;
+            }
             None => {
                 self.split = Some(SplitView {
                     req: req.clone(),
                     diff: None,
                     state: SplitState::default(),
+                    keep_cursor: false,
                 })
             }
         }
+        // Содержимое рабочей копии могло измениться: кэш подсветки по хешу текста сам это учтёт.
         self.diff_worker.request(req);
-        self.screen = Screen::Diff;
-        self.focus = Focus::Split;
     }
 
     /// Дерево, которое показывается на текущем экране.
     pub fn tree_mut(&mut self) -> Option<&mut Tree<FileChange>> {
-        self.info.as_mut().map(|i| &mut i.tree)
+        match &mut self.commit {
+            Some(st) => Some(&mut st.tree),
+            None => self.info.as_mut().map(|i| &mut i.tree),
+        }
     }
 
-    pub fn after_external(&mut self, r: Result<()>) {
-        if let Err(e) = r {
-            self.status.error(format!("{e:#}"));
+    pub fn after_external(&mut self, ext: &External, r: Result<bool>) {
+        match (ext, r) {
+            (_, Err(e)) => self.status.error(format!("{e:#}")),
+            (External::Commit(_), Ok(true)) => self.status.info(format!(
+                "Коммит создан: {}",
+                git_commit::last_commit(&self.git)
+            )),
+            (External::Commit(_), Ok(false)) => self.status.warn("Коммит не создан"),
+            (External::Edit { .. }, Ok(_)) => {}
+        }
+        if self.commit.is_some() {
+            self.start_status();
         }
     }
 
     pub fn render(&mut self, frame: &mut Frame, gfx: &mut Gfx) {
+        if self.commit.is_some() {
+            self.screen = Screen::Diff;
+        }
         match self.screen {
             Screen::Log => log_screen::render(self, frame, gfx),
             Screen::Diff => diff_screen::render(self, frame),
@@ -806,8 +890,21 @@ pub fn editor() -> String {
         .unwrap_or_else(|| "nvim".to_owned())
 }
 
-pub fn run_external(git: &Git, ext: &External) -> Result<()> {
+/// Внешнее действие при приостановленном TUI. `Ok(false)` — действие не удалось
+/// (вывод остаётся на экране до Enter).
+pub fn run_external(git: &Git, ext: &External) -> Result<bool> {
     match ext {
+        External::Commit(plan) => {
+            let ok = git_commit::run(git, plan)?;
+            if !ok {
+                use std::io::Write;
+                print!("\nКоммит не создан. Enter — вернуться в gitea ");
+                let _ = std::io::stdout().flush();
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+            }
+            Ok(ok)
+        }
         External::Edit { path, line } => {
             let ed = editor();
             let st = Command::new(&ed)
@@ -821,9 +918,20 @@ pub fn run_external(git: &Git, ext: &External) -> Result<()> {
             if !st.success() {
                 dlog!("{ed} завершился с {st}");
             }
-            Ok(())
+            Ok(st.success())
         }
     }
+}
+
+/// Режим `gitea commit`.
+pub fn run_commit(git: Git, mode: GraphMode) -> Result<()> {
+    let mut session = Session::start(mode)?;
+    let theme = Theme::new(session.probe.bg);
+    let mut app = App::new_commit(git, theme);
+    app.start_status();
+    let res = event_loop(&mut session, &mut app);
+    let fin = session.finish();
+    res.and(fin)
 }
 
 /// Режим лога: `gitea`.
@@ -853,7 +961,7 @@ fn event_loop(session: &mut Session, app: &mut App) -> Result<()> {
         if let Some(ext) = app.external.take() {
             let git = app.git.clone();
             let r = session.suspend(|| run_external(&git, &ext))?;
-            app.after_external(r);
+            app.after_external(&ext, r);
             dirty = true;
             continue;
         }
