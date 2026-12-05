@@ -1,0 +1,31 @@
+[package]
+name = "gitea"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+description = "Терминальный git-клиент с графом коммитов как в PyCharm"
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+libc = "0.2.191"
+lru = "0.19.2"
+ratatui = "0.30.2"
+similar = "3.2.1"
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-onig"] }
+tempfile = "3.27.0"
+tiny-skia = "0.12.0"
+two-face = "0.5.3"
+unicode-width = "0.2.3"
+
+[dev-dependencies]
+insta = "1.49.0"
+portable-pty = "0.9.0"
+vt100 = "0.18.1"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
