@@ -2,6 +2,8 @@
 //! изолированный конфиг.
 #![allow(dead_code)]
 
+pub mod pty;
+
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -1,0 +1,133 @@
+mod common;
+
+use common::Repo;
+use common::pty::{Options, Term, find};
+
+fn linear(n: usize) -> (Repo, Vec<String>) {
+    let r = Repo::new();
+    let shas = (1..=n).map(|i| r.commit(&format!("c{i:02}"))).collect();
+    (r, shas)
+}
+
+#[test]
+fn starts_navigates_and_restores_terminal() {
+    let (r, shas) = linear(40);
+    let mut t = Term::spawn(&r, &[], Options::default());
+    // При старте выбран HEAD: в деталях его хеш.
+    t.wait_for(&shas[39]);
+    t.wait_for("q выход");
+    t.send("j");
+    t.wait_for(&shas[38]);
+    t.send("k");
+    t.wait_for(&shas[39]);
+    t.send("G");
+    t.wait_for(&shas[0]);
+    t.send("g");
+    t.wait_for(&shas[39]);
+    // 30 строк: список 27 строк, полстраницы — 13.
+    t.send("\x04");
+    t.wait_for(&shas[39 - 13]);
+    t.send("\x04");
+    t.wait_for(&shas[39 - 26]);
+    t.send("\x15");
+    t.wait_for(&shas[39 - 13]);
+    t.send("q");
+    let st = t.wait_exit();
+    assert!(st.success());
+    let raw = t.raw();
+    let enter = find(&raw, b"\x1b[?1049h").expect("вход в альтернативный экран");
+    let leave = find(&raw, b"\x1b[?1049l").expect("выход из альтернативного экрана");
+    assert!(enter < leave);
+    assert!(
+        find(&raw[leave..], b"\x1b[?25h").is_some(),
+        "курсор показан"
+    );
+}
+
+fn placeholder_ids(t: &Term) -> Vec<u32> {
+    t.with_screen(|s| {
+        let (rows, cols) = s.size();
+        let mut ids = Vec::new();
+        for r in 0..rows.get() {
+            for c in 0..cols.get() {
+                let Some(cell) = s.cell(r, c) else { continue };
+                if cell.contents().starts_with('\u{10EEEE}')
+                    && let vt100::Color::Rgb(a, b, d) = cell.fgcolor()
+                {
+                    ids.push(((a as u32) << 16) | ((b as u32) << 8) | d as u32);
+                }
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        ids
+    })
+}
+
+#[test]
+fn forced_kitty_transmits_every_placed_image() {
+    let r = Repo::new();
+    r.commit("c1");
+    r.checkout_new("f");
+    r.commit("f1");
+    r.checkout("main");
+    r.commit("c2");
+    r.merge("merge f", &["f"]);
+    let mut t = Term::spawn(&r, &["--graph", "kitty"], Options::default());
+    t.wait_for("merge f");
+    t.wait_for("q выход");
+    let ids = placeholder_ids(&t);
+    assert!(
+        ids.len() >= 3,
+        "разные строки графа — разные картинки: {ids:?}"
+    );
+    let raw = t.raw();
+    for id in &ids {
+        let tx = format!("a=T,U=1,C=1,f=100,i={id},");
+        assert!(
+            find(&raw, tx.as_bytes()).is_some(),
+            "нет передачи картинки {id}"
+        );
+    }
+    t.send("q");
+    assert!(t.wait_exit().success());
+    // При выходе картинки удаляются.
+    let raw = t.raw();
+    for id in &ids {
+        let del = format!("a=d,d=I,i={id}\x1b\\");
+        assert!(
+            find(&raw, del.as_bytes()).is_some(),
+            "картинка {id} не удалена"
+        );
+    }
+}
+
+#[test]
+fn auto_mode_uses_kitty_only_for_known_terminals() {
+    let r = Repo::new();
+    r.commit("c1");
+    let ghostty = Options {
+        kitty: true,
+        env: vec![("TERM_PROGRAM".into(), "ghostty".into())],
+        ..Options::default()
+    };
+    let mut t = Term::spawn(&r, &[], ghostty);
+    t.wait_for("q выход");
+    t.wait_for("c1");
+    assert_eq!(placeholder_ids(&t).len(), 1);
+    t.send("q");
+    t.wait_exit();
+
+    // Терминал отвечает OK, но неизвестен и не подтверждает плейсхолдеры: символьный граф.
+    let unknown = Options {
+        kitty: true,
+        ..Options::default()
+    };
+    let mut t = Term::spawn(&r, &[], unknown);
+    t.wait_for("q выход");
+    t.wait_for("c1");
+    assert!(placeholder_ids(&t).is_empty());
+    assert!(t.screen().contains('●'));
+    t.send("q");
+    t.wait_exit();
+}

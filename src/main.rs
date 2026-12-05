@@ -17,6 +17,10 @@ struct Cli {
     #[arg(short = 'C', global = true, value_name = "DIR")]
     dir: Option<PathBuf>,
 
+    /// Граф: auto — картинками в терминалах с Kitty graphics, иначе символами
+    #[arg(long, global = true, env = "GITEA_GRAPH", default_value = "auto")]
+    graph: gitea::term::probe::GraphMode,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -88,7 +92,7 @@ fn run(cli: Cli) -> Result<()> {
     };
     let git = Git::discover(&dir)?;
     match cli.command {
-        None => println!("лог: {}", git.root().display()),
+        None => gitea::ui::app::run_log(git, cli.graph)?,
         Some(Cmd::Commit) => println!("commit: {}", git.root().display()),
         Some(Cmd::Debug { cmd }) => match cmd {
             DebugCmd::Layout { max } => print!("{}", gitea::debug::layout_text(&git, max)?),
